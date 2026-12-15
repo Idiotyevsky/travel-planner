@@ -1,0 +1,121 @@
+import type { TravelPlan, TripDraft } from './types';
+import { dateNumber } from './dates';
+import { activityTransportMode, linkedTransportOption } from './transport-mode';
+import { namesTransportService, transportStationsMatch } from './transport-service';
+
+const normalized = (text: string) => text.replace(/[\s（）()·，,。]/g, '');
+const visitName = (text: string) => normalized(text).replace(/(?:风景名胜区|风景区|景区|博物院|博物馆)$/, '');
+// A scenic-area designation can occur between the place and its sub-area.
+const scenicName = (text:string) => normalized(text).replace(/风景名胜区|风景区|景区|[-—·]/g,'');
+export function requiredPlaces(draft: Pick<TripDraft, 'mustVisit'>) {
+  return [...new Set(draft.mustVisit.replace(/[（(][^）)]*[）)]/g, '').split(/[，,、；;\n\s]+/).map(value => value.replace(/^(?:必去|必须去|想去|游览)[：:]?/, '').trim()).filter(value => value.length >= 2))];
+}
+/** A theme or booking title cannot stand in for an actual daily visit. */
+export function missingRequiredPlaces(plan: Pick<TravelPlan, 'days'>, draft: Pick<TripDraft, 'mustVisit'>) {
+  return requiredPlaces(draft).filter(name => !plan.days.some(day => day.items.some(item => {
+    const applicable = /酒店|宾馆|民宿|青旅/.test(name) ? item.category === 'hotel' : /(?:火车站|机场)$/.test(name) ? item.category === 'transport' : item.category === 'sight' || item.category === 'meal';
+    return applicable && !/不去|取消游览|放弃游览|仅预约|购票准备/.test(item.title) && (normalized(`${item.title} ${item.location}`).includes(normalized(name)) || visitName(name).length >= 2 && (visitName(item.location) === visitName(name) || visitName(item.title) === visitName(name)) || scenicName(name).length>=4 && scenicName(item.location).includes(scenicName(name)));
+  })));
+}
+const minutes = (text: string) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? Number(text.slice(0, 2)) * 60 + Number(text.slice(3)) : NaN;
+const vehicle = /火车|列车|高铁|动车|硬卧|软卧|硬座|软座|夜车|卧铺|航班|夜航|飞机/;
+const serviceId = /(?:^|[^A-Z0-9-])([GDZTKCYSL]\d{1,4}|(?:[A-Z][A-Z0-9]|\d[A-Z])\d{3,4})(?![A-Z0-9-])/gi;
+type Day = TravelPlan['days'][number];
+type OvernightPlan = Pick<TravelPlan, 'days'> & Partial<Pick<TravelPlan, 'bookings'>>;
+
+/** Match the two timetable fragments that actually touch the day boundary. */
+export function overnightTransport(plan: Partial<Pick<TravelPlan, 'bookings'>>, left: Day, right: Day, expectedBookingId?: string) {
+  if (dateNumber(right.date) - dateNumber(left.date) !== 86_400_000) return;
+  const departure = left.items.at(-1), arrival = right.items[0];
+  if (departure?.category !== 'transport' || arrival?.category !== 'transport') return;
+  const start = minutes(departure.start), end = minutes(departure.end);
+  const continuation = minutes(arrival.start), finish = minutes(arrival.end);
+  if (!(start < end && end >= 23 * 60 && continuation <= 30 && continuation < finish)) return;
+  const bookingId = departure.bookingId && departure.bookingId === arrival.bookingId ? departure.bookingId : undefined;
+  if ((!bookingId && departure.bookingId && arrival.bookingId) || (expectedBookingId && bookingId !== expectedBookingId)) return;
+  if (departure.optionIndex !== undefined && arrival.optionIndex !== undefined && departure.optionIndex !== arrival.optionIndex) return;
+
+  let option: ReturnType<typeof linkedTransportOption>;
+  if (bookingId && plan.bookings) {
+    const trip = { plan: { bookings: plan.bookings } };
+    option = linkedTransportOption(trip, departure);
+    if (!option?.selected || option !== linkedTransportOption(trip, arrival)) return;
+    if (option?.transportService) {
+      const service = option.transportService;
+      const boards = minutes(service.departure.time), arrives = minutes(service.arrival.time);
+      if (service.departure.date !== left.date || service.arrival.date !== right.date ||
+          !(start <= boards && boards <= end && continuation <= arrives && arrives <= finish) ||
+          !transportStationsMatch(service, left.date, departure.location) || !transportStationsMatch(service, right.date, arrival.location) ||
+          ![departure, arrival].every(item => namesTransportService(`${item.title} ${item.transport}`, service) &&
+            (!item.transportMode || item.transportMode === service.mode))) return;
+      return { bookingId, option };
+    }
+  }
+
+  const labels = [departure, arrival].map(item => `${item.title} ${item.transport}`);
+  const [first, second] = labels.map(label => [...label.normalize('NFKC').matchAll(serviceId)].map(match => match[1].toUpperCase()));
+  const aMode = activityTransportMode(departure), bMode = activityTransportMode(arrival);
+  if ((aMode && !['rail', 'air'].includes(aMode)) || (bMode && !['rail', 'air'].includes(bMode)) || (aMode && bMode && aMode !== bMode)) return;
+  if (first.length && second.length) {
+    if (first.every(id => id === first[0]) && second.every(id => id === first[0])) return { bookingId, option };
+    return;
+  }
+  if (!labels.every((label, index) => vehicle.test(label) || (index === 0 ? first : second).length)) return;
+  if (option || normalized(departure.location) === normalized(arrival.location) &&
+      /夜|过夜|卧|夜发|续程/.test(labels[0]) && /途中|续程|列车|车上|抵达|夜航/.test(labels[1])) return { bookingId, option };
+}
+
+export function hasEveningRoomUse(day: Day) {
+  return day.items.some(item => item.category === 'hotel' && !/退房|取行李|寄存/.test(item.title) && minutes(item.end) >= 18 * 60);
+}
+
+export function overnightTransportNights(plan: OvernightPlan) {
+  return plan.days.slice(0, -1).flatMap((day, index) => {
+    // Keep the estimate when the saved schedule also reserves a room that night.
+    return !hasEveningRoomUse(day) && overnightTransport(plan, day, plan.days[index + 1]) ? [day.date] : [];
+  });
+}
+
+const genericSightPlace = /^(?:当地|市区|市中心|老城区|旧城区|周边|附近|自由活动|酒店|民宿|客栈|机场|火车站|高铁站|汽车站|码头|待定|未知|西湖|市区漫步|城市漫步)$/;
+const sightActionSuffix = /(?:闲逛|漫步|夜游|游览|参观|打卡|散步|逛街|体验|参访|探访|自由活动|一日游|半日游|一带|片区|周边|附近|风景区|风景名胜区|景区)$/g;
+function cleanSightToken(raw: string) {
+  let text = raw.replace(/[（(][^）)]*[）)]/g, '').replace(/^(?:二刷|重游|打卡|游览|参观|漫步|夜游|逛|前往)/, '').trim();
+  for (let i = 0; i < 3; i++) text = text.replace(sightActionSuffix, '').trim();
+  const key = visitName(text);
+  if (key.length < 3 || genericSightPlace.test(key)) return;
+  return { key, label: text };
+}
+function sightEntityKeys(item: Pick<Day['items'][number], 'title' | 'location'>) {
+  const results = new Map<string, string>();
+  for (const field of [item.location, item.title]) {
+    if (!field) continue;
+    const parts = field.replace(/[（(][^）)]*[）)]/g, '').split(/[→➜⟶\->、，,·—\/]|与|和|及|至/);
+    for (const part of parts) {
+      const entity = cleanSightToken(part);
+      if (entity && !results.has(entity.key)) results.set(entity.key, entity.label);
+    }
+  }
+  return [...results.entries()].map(([key, label]) => ({ key, label }));
+}
+
+/** Detect concrete attractions/streets accidentally scheduled on multiple days. */
+export function duplicateSightVisits(plan: Pick<TravelPlan, 'days'>) {
+  const seen = new Map<string, { label: string; dates: Set<string> }>();
+  for (const day of plan.days) {
+    const dayKeys = new Set<string>();
+    for (const item of day.items) {
+      if (item.category !== 'sight' || /返回|经过|路过|换乘|取行李|退房|入住/.test(item.title)) continue;
+      for (const entity of sightEntityKeys(item)) {
+        if (dayKeys.has(entity.key)) continue;
+        dayKeys.add(entity.key);
+        const entry = seen.get(entity.key) ?? { label: entity.label, dates: new Set<string>() };
+        entry.dates.add(day.date);
+        seen.set(entity.key, entry);
+      }
+    }
+  }
+  return [...seen.values()].filter(entry => entry.dates.size > 1).map(entry => ({
+    label: entry.label,
+    dates: [...entry.dates].sort(),
+  }));
+}

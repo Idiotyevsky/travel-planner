@@ -1,0 +1,34 @@
+/* Reserve the scrollbar lane to avoid sideways shifts between short and long pages. */
+html { scrollbar-gutter: stable; }
+:root { --motion-ease: cubic-bezier(.2, .7, .2, 1); }
+@keyframes shitu-fade { from { opacity: .45; } }
+@keyframes shitu-rise { from { opacity: .45; translate: 0 5px; } }
+@keyframes shitu-pop { from { scale: .78; } 70% { scale: 1.06; } }
+@keyframes shitu-drawer { from { opacity: .55; translate: 20px 0; } }
+@keyframes shitu-indicator { from { scale: .35 1; opacity: .45; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .release-header nav button, .med-subbar-tabs button { transition: color 140ms ease; }
+  .release-header nav button[aria-current='page']::after,
+  .med-subbar-tabs button.active::after { animation: shitu-indicator 170ms var(--motion-ease); }
+  .planner-step-panel:not([hidden]), .planner-confirm:not([hidden]), .toast {
+    animation: shitu-rise 190ms var(--motion-ease);
+  }
+  .advisor-drawer, .detail-drawer[open], .cr-dialog[open] {
+    animation: shitu-drawer 220ms var(--motion-ease);
+  }
+  .release-app :is(.primary, .secondary, .icon-button, .cr-row button) {
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease,
+      scale 130ms var(--motion-ease), box-shadow 160ms ease;
+  }
+  .release-app :is(.primary, .secondary, .icon-button, .cr-row button):enabled:active {
+    scale: .97;
+    transition-duration: 65ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .release-app *, .release-app *::before, .release-app *::after {
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

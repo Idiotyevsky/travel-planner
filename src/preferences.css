@@ -1,0 +1,129 @@
+.pref-strip,
+.pref-control,
+.pref-feedback {
+  color: var(--ink);
+  line-height: 1.75;
+  font-size: 14px;
+  text-align: left;
+}
+.pref-strip {
+  background: var(--sand, #f4ede3);
+  padding: 12px 18px;
+  margin: 14px 0 22px;
+  border-radius: 12px;
+  border: 1px solid var(--rule-soft, #e8dfd3);
+  overflow-wrap: anywhere;
+}
+.pref-strip p,
+.cr .pref-strip p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--ink-soft, #4b5563);
+}
+.pref-strip summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 500;
+}
+.pref-control {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+  min-width: 0;
+}
+.pref-control small,
+.pref-strip small,
+.profile-memory-grid small {
+  display: block;
+  color: var(--muted, #78716c);
+  font-size: 12px;
+}
+.pref-options,
+.pref-strip > div,
+.pref-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.pref-strip strong {
+  margin-right: auto;
+  font-weight: 500;
+}
+.pref-feedback {
+  font-size: 13px;
+  color: var(--olive, #557a58);
+  margin: 8px 0;
+}
+.release-app :is(.pref-strip, .pref-feedback, .pref-options) button:not(.primary) {
+  padding: 3px 7px;
+  background: none;
+  color: var(--accent, #1f6091);
+  font-size: 13px;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.release-app .pref-options {
+  gap: 4px;
+}
+.release-app .pref-options button[aria-pressed='true'] {
+  background: rgba(31, 96, 145, 0.12);
+  color: var(--accent, #1f6091);
+}
+.release-app :is(.pref-strip, .pref-feedback, .pref-options) button:enabled:hover {
+  background: rgba(31, 96, 145, 0.08);
+}
+.pref-choices {
+  margin-top: 10px;
+  border-top: 1px solid var(--rule-soft, #e8dfd3);
+  padding-top: 10px;
+}
+.pref-choices label,
+.cr .pref-choices label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.pref-choices small {
+  width: 100%;
+}
+.pref-choices input {
+  accent-color: var(--accent);
+}
+.profile-memory-head {
+  flex-wrap: wrap;
+}
+.cr .pref-strip:has(+ .cr-welcome) {
+  width: fit-content;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px auto;
+}
+.cr .pref-strip:has(+ .cr-welcome) summary {
+  font-size: 13px;
+}
+
+.pref-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.release-app .pref-actions button {
+  width: auto;
+  height: auto;
+  white-space: nowrap;
+  color: var(--accent);
+  font-size: 13px;
+  border: none;
+  background: none;
+  padding: 4px;
+}
+.release-app .pref-actions button[aria-pressed='true'] {
+  color: var(--terracotta);
+}
+.profile-memory-grid li {
+  flex-wrap: wrap;
+}
