@@ -152,6 +152,7 @@ export type ShituStreamConfig = {
   thinking?: 'disabled' | 'enabled';
   /** Optional hook to force a specific tool choice on the current turn. */
   toolChoice?: () => unknown;
+  onResponse?:(finish:string,malformed:number)=>void;
   /** Optional hard cap on serialized payload size (chars). */
   maxInputChars?: number;
   /** Optional hook invoked right before each chat request (e.g. round budget checks). */
@@ -255,6 +256,7 @@ export function createShituStreamFn(config: ShituStreamConfig): StreamFn {
           stream.push({ type: 'text_end', contentIndex: idx, content: msg.content, partial: snap });
         }
 
+        let malformed=0;
         for (const tc of msg.tool_calls || []) {
           const idx = content.length;
           let args: Record<string, unknown> = {};
@@ -264,6 +266,7 @@ export function createShituStreamFn(config: ShituStreamConfig): StreamFn {
               args = parsedArgs as Record<string, unknown>;
             }
           } catch {
+            malformed++;
             args = {};
           }
           const block: ToolCall = {
@@ -279,6 +282,7 @@ export function createShituStreamFn(config: ShituStreamConfig): StreamFn {
           stream.push({ type: 'toolcall_end', contentIndex: idx, toolCall: block, partial: snap });
         }
 
+        config.onResponse?.(choice.finish_reason||'unknown',malformed);
         const hasToolCalls = content.some(part => part.type === 'toolCall');
         const stopReason = hasToolCalls
           ? 'toolUse'

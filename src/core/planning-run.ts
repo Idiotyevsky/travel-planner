@@ -19,7 +19,20 @@ import { scopedTripChangeSchema, type ScopedTripChange } from './scoped-trip-cha
 import { planningProviderResponsesSchema } from './planning-provider-responses';
 
 /** A local checkpoint, never a provider credential store. Versioned independently of trips. */
+const reviewStateSchema=z.object({
+  comparisons:z.array(z.string().max(100)).max(2).optional(),
+  mode:z.enum(['observe','local','assisted']).optional(),
+  phase:z.enum(['after_map','dining_ready','after_dining']).optional(), checkpointHash:z.string().optional(),
+  version:z.literal(1), attempts:z.array(z.string().max(1024)).max(6),
+  elapsed:z.number().nonnegative().max(45000), expanded:z.number().nonnegative().max(5000),
+  decisions:z.array(z.object({
+    pass:z.enum(['after_map','after_dining']), key:z.string().max(100), action:z.string().max(30),
+    dates:z.array(z.string()).max(14),before:z.number().nonnegative(),after:z.number().nonnegative()
+  })).max(2)
+});
+
 export type PlanningRun = {
+  reviewV2?: z.infer<typeof reviewStateSchema>;
   version: 1; id: string; revision: number; updatedAt: string;
   tripId?: string;
   specVersion?: number;
@@ -59,6 +72,7 @@ export type RunPersistence = { run: PlanningRun; save: (run: PlanningRun, expect
 export const CHECKPOINT_CONFLICT = '任务已由其他窗口更新或已移除，请重新打开后继续。';
 const hotelReviewCheckpointSchema = z.object({ segmentKey: z.string().optional(), inputKey: z.string().max(200000), baseInputKey: z.string().max(200000).optional(), state: harnessSchema.optional(), facts: z.array(hotelFactSchema).max(500), commutes: z.array(hotelCommuteSchema).max(40), result: hotelDecisionSchema.optional(), pendingProposal: hotelProposalSchema.optional(), geography: z.object({ placeLookups: savedTripSchema.shape.placeLookups, directions: savedTripSchema.shape.directions }), sources: savedTripSchema.shape.sources, serviceKeys: z.array(z.string()).max(60), priceUpdates: z.array(hotelPriceUpdateSchema).max(64).optional() });
 export const planningRunSchema = z.object({
+  reviewV2:reviewStateSchema.optional(),
   version: z.literal(1), id: z.string().min(1).max(100), revision: z.number().int().nonnegative(), updatedAt: z.string().datetime(), status: z.enum(['running', 'interrupted', 'completed', 'discarded']),
   tripId: z.string().min(1).optional(),
   specVersion: projectVersionSchema.optional(),

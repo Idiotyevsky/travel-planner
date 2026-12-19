@@ -370,4 +370,10 @@ it('对话顾问局部改稿只改目标日并保护未提及日期与已订项�
   expect(html).toContain('拾途 · 便携行旅折页');
   expect(html).toContain('<svg class="schematic-svg"');
   expect(html).toContain('@media print');
+  const preview = tripBookletHtml(nextTrip, {standalone:false});
+  expect(preview).toMatch(/<link rel="stylesheet" href="[^"]*booklet[^"]*\.css[^"]*">/);
+  expect(preview).not.toContain('<style>');
+  expect(html).not.toContain('<link rel="stylesheet"');
+  expect(html).toContain('.facts-ledger {');
+  expect(preview.slice(preview.indexOf('<main'))).toBe(html.slice(html.indexOf('<main')));
 });

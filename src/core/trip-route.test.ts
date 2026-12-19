@@ -61,18 +61,23 @@ it('确认途经顺序，遗漏或倒序时保留方案并提示核对', () => {
   [trip.draft.waypoints[0], trip.draft.waypoints[1]] = ['南京', '苏州'];
   expect(checkPlan(trip.plan, trip.draft).some(check => check.message.includes('途经顺序'))).toBe(true);
 });
-it('真实规划调度接口收到完整路线，初步交通查询按各相邻站点展开（离线模拟）', async () => {
+it('真实规划调度接口收到完整路线，Pi 自选起点和查询顺序，不预先批量查询（离线模拟）', async () => {
   const { draft, plan } = demoTrip(); draft.waypoints = ['苏州', '南京']; plan.bookings = [];
   draft.includeTransport = false;
   let chats = 0;
-  request.mockImplementation(async (operation: string) => operation === 'search' ? { results: [] } : operation === 'chat' ? completion(chats++ === 0 ? '调查资料已整理' : plan) : {});
+  const chosen=['杭州 到 上海 '+draft.endDate+' 回程','南京 到 杭州 班次时刻','上海 到 苏州 '+draft.startDate+' '+draft.startTime+'后出发','苏州 到 南京 途经日期待定'];
+  request.mockImplementation(async (operation: string) => {
+    if(operation==='search')return {results:[]};
+    if(operation!=='chat')return {};
+    if(chats++===0)return {choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:chosen.map((query,i)=>({
+      id:'leg-'+i,type:'function',function:{name:'web_search',arguments:JSON.stringify({topic:'transport',query})}
+    }))}}]};
+    return completion(chats===2?'未查到指定班次':plan);
+  });
   const result = await generateTrip(draft, { ...settings, searchEnabled: true }, new AbortController().signal, () => {});
-  const queries = request.mock.calls.filter(call => call[0] === 'search').map(call => call[1].query as string);
-  expect(queries.some(query => query.includes('上海 到 苏州'))).toBe(true); expect(queries.some(query => query.includes('苏州 到 南京'))).toBe(true); expect(queries.some(query => query.includes('南京 到 杭州'))).toBe(true);
-  expect(queries.find(query => query.includes('上海 到 苏州'))).toContain(`${draft.startDate} ${draft.startTime}后出发`);
-  expect(queries.find(query => query.includes('苏州 到 南京'))).toContain('途经日期待定');
-  expect(queries.find(query => query.includes('杭州 到 上海'))).toContain(`${draft.endDate} 回程`);
-  expect(queries.filter(query => query.includes('班次时刻')).every(query => !query.includes('全程预算每人'))).toBe(true);
+  const queries=request.mock.calls.filter(call=>call[0]==='search').map(call=>call[1].query as string);
+  expect(request.mock.calls[0][0]).toBe('chat');
+  expect(queries).toEqual(chosen);
   const prompt = JSON.stringify(request.mock.calls.find(call => call[0] === 'chat')![1]);
   expect(prompt).toContain('waypoints'); expect(result.draft.waypoints).toEqual(['苏州', '南京']);
   const restored = parseSavedTrip(JSON.parse(JSON.stringify(result)));

@@ -59,7 +59,10 @@ describe('住宿比较与携程渠道', () => {
     expect(next.plan.budgetStrategy?.allocations.find(row => row.category === 'lodging')?.selected).toBe(680);
     expect(next.plan.days.flatMap(day => day.items).filter(item => item.category === 'hotel').every(item => item.location === '另一家酒店')).toBe(true);
     expect(next.routeNeedsReview).toBe(true);
-    expect(parseSavedTrip(next).routeNeedsReview).toBe(true);
+    const restored = parseSavedTrip(JSON.parse(JSON.stringify(next)));
+    expect(restored.routeNeedsReview).toBe(true);
+    expect(selectedHotel(restored)?.booking.id).toBe('alternate');
+    expect(restored.plan.budget.find(row => row.category === '住宿')?.amount).toBe(680);
     expect(next.localChange).toMatchObject({ kind: 'hotel_selection', baseUpdatedAt: trip.updatedAt, bookingId: 'alternate', optionIndex: 0, pending: ['map_connections', 'travel_times'] });
     expect(parseSavedTrip(next).localChange).toEqual(next.localChange);
   });

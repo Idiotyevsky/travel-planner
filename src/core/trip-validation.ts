@@ -1,3 +1,5 @@
+import { reviewHash, itinerarySummary } from './plan-review';
+import { sessionGaps } from './fact-scope';
 import { checkPriceCurrencies } from './price-currency';
 import { quarantineBookingPrices } from './booking-price-validation';
 import {checkHotelTiming} from './hotel-timing';
@@ -80,6 +82,9 @@ export function revalidateTrip(trip: SavedTrip): SavedTrip {
   reconcileQuarantinedLodging(trip);
   const ledgerChecks = reconcileBookingCosts(trip.plan, trip.sources, trip.draft, protectedIds);
   validateHotelDecisionSnapshot(trip);
+  if(trip.planReview && trip.planReview.fingerprint!==reviewHash(trip)){
+    trip={...trip,plan:{...trip.plan,summary:itinerarySummary(trip.plan)},planReview:{fingerprint:reviewHash(trip),changes:[]}};
+  }
   const planChecks = checkPlan(trip.plan, trip.draft, tripBudgetOverview(trip), trip.sources);
   const oldPlanChecks = new Set(planChecks.map(check => check.message));
   const retained = refreshResearchGoalChecks(trip.checks, trip.sources, trip.draft).filter(check => {
@@ -89,6 +94,6 @@ export function revalidateTrip(trip: SavedTrip): SavedTrip {
       /网页|查询|资料|模型|调查|本次调整|已保留/.test(check.message) || check.message.startsWith(overviewPending) || check.message === datesPending || !!pendingDate(check.message)
     );
   });
-  const checks = [...new Map([...planChecks, ...checkHotelTiming(trip), ...checkRouteTimes(trip), ...checkMobility(trip), ...checkHotelSelection(trip), ...hotelQuoteChecks(trip), ...priceChecks, ...ledgerChecks, ...checkPriceCurrencies(trip.plan, trip.sources, trip.bookedIds), ...bookingRuleChecks(trip), ...retained.filter(c=>!c.code?.startsWith('hotel_checkin_'))].map(check => [`${check.code || ''}:${check.scope || ''}:${check.message}`, check])).values()];
+  const checks = [...new Map([...sessionGaps(trip), ...planChecks, ...checkHotelTiming(trip), ...checkRouteTimes(trip), ...checkMobility(trip), ...checkHotelSelection(trip), ...hotelQuoteChecks(trip), ...priceChecks, ...ledgerChecks, ...checkPriceCurrencies(trip.plan, trip.sources, trip.bookedIds), ...bookingRuleChecks(trip), ...retained.filter(c=>!c.code?.startsWith('hotel_checkin_'))].map(check => [`${check.code || ''}:${check.scope || ''}:${check.message}`, check])).values()];
   return { ...trip, checks, status: !trip.plan.days.some(usableDay) ? 'research_only' : trip.routeNeedsReview || checks.some(check => check.severity !== 'info') ? 'needs_review' : 'complete' };
 }

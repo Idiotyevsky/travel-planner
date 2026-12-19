@@ -1,9 +1,15 @@
+import {boardClues} from '../core/trip-research';
+import {travelSignal} from '../core/note-strategy';
+import {openStudyNote,type VerifyHandler} from '../core/xhs-research';
+import {queryXiaohongshuPage} from '../core/xiaohongshu';
+import {estimateCapacity} from '../core/discovery-capacity';
+import {Capacity,SpotThumb} from './DiscoveryExtras';
+import {visitGroups, discoveryCriteria, discoveryCitiesForDraft, SPOT_CATEGORY_ORDER, landmarkKey, searchAmapSpots, type AmapSpotSuggestion} from '../core/city-discovery-agent';
+import type {TripDraft} from '../core/types';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BedDouble,
   BookOpen,
   Check,
   ChevronLeft,
@@ -33,7 +39,7 @@ import {
   type SpotCategory,
   type SpotDetail,
   type SpotPickState,
-  type StayAreaOption,
+  selectedResearch, type StayAreaOption,
 } from '../core/city-discovery-agent';
 import type { Place, Settings } from '../core/types';
 import { isSpotVisitedInCity, loadFootprints, visitedSpotsForCity } from '../core/travel-footprints';
@@ -42,72 +48,81 @@ import { PlaceMap, type Marker } from './PlaceMap';
 
 export type DiscoverySelection = {
   mustNames: string[];
+  maybeNames:string[];
+  releasedNames:string[];
   dropNames: string[];
   stayArea: StayAreaOption | null;
+  explicitStay?:boolean;
+  travelResearch?:TripDraft['travelResearch'];
+  spotResearch?:TripDraft['spotResearch'];
   spotNotes?: Record<string, string>;
 };
 
 export default function CityDiscoveryBoard({
-  data,
+  data,draft,onSelection,
   settings,
   loadingMore,
   busyAction,
   onAddCustomSpot,
-  onLoadMore,
+  onRefine,progress,onBack,onCancel,onVerify,
   onRegenerate,
   onBuildSkeleton,
   onGenerateFull,
 }: {
-  data: CityDiscoveryBoardData;
+  data: CityDiscoveryBoardData; draft:TripDraft; onSelection:(v:DiscoverySelection)=>void;
   settings?: Settings;
   loadingMore: boolean;
   busyAction: boolean;
-  onAddCustomSpot: (name: string) => void;
-  onLoadMore: () => void;
+  onAddCustomSpot: (name: string,area?:string) => void;
+  onVerify?:VerifyHandler;
+  onRefine:(choice:DiscoverySelection,question:string)=>Promise<boolean>;
+  onBack:()=>void;onCancel:()=>void;progress:string;
   onRegenerate: () => void;
   onBuildSkeleton: (selection: DiscoverySelection) => void;
   onGenerateFull: (selection: DiscoverySelection) => void;
 }) {
-  const [boardStep, setBoardStep] = useState<'spots' | 'stay'>('spots');
+  const boardRef=useRef<HTMLElement>(null);
+  const [noteMessage,setNoteMessage]=useState("");
+  const [showChoices,setShowChoices]=useState(false);
   const [picks, setPicks] = useState<Record<string, SpotPickState>>({});
-  const [selectedStayId, setSelectedStayId] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | SpotCategory>('all');
   const [customName, setCustomName] = useState('');
   const [located, setLocated] = useState<Record<string, Place>>({});
   const [locatingMap, setLocatingMap] = useState(false);
   const [focusedMapKey, setFocusedMapKey] = useState<string>();
-  const [showMap, setShowMap] = useState(false);
+  const [view,setView]=useState<'picks'|'all'|'area'|'map'>('picks');
+  const showMap=view==='map';
   const [activeSpotId, setActiveSpotId] = useState<string | null>(null);
   const [detailCache, setDetailCache] = useState<Record<string, SpotDetail>>({});
+  const [detailError,setDetailError]=useState('');
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [spotNotes, setSpotNotes] = useState<Record<string, string>>({});
   const visitedCitySpots = useMemo(() => visitedSpotsForCity(loadFootprints(), data.city).spots, [data.city]);
   const locateAbortRef = useRef<AbortController | null>(null);
+  const skipDetailXhs=useRef(false);
+  useEffect(()=>{skipDetailXhs.current=false},[data.recallSummary]);
   const detailAbortRef = useRef<AbortController | null>(null);
 
+  const [query,setQuery]=useState('');
+  const [hint,setHint]=useState('');
+  const [wish,setWish]=useState<Record<string,boolean>>({});
+  const [suggestions,setSuggestions]=useState<AmapSpotSuggestion[]>([]);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    setSuggestions([]);
+    if(!settings?.hasAmapKey || customName.trim().length<2)return;
+    const timer=setTimeout(()=>void searchAmapSpots(data.city,customName,ctl.signal).then(rows=>{if(!ctl.signal.aborted)setSuggestions(rows)}),300);
+    return ()=>{clearTimeout(timer);ctl.abort()};
+  },[settings?.hasAmapKey,data.city,customName]);
+  const latest=data.dialogue?.at(-1);
+  const withdrawn=new Set(data.withdrawn);
+  const visible=data.spots.filter(s=>(view!=='picks'||!s.reserve||picks[s.id]==='must'||wish[s.id]) &&
+    (s.name+s.area).includes(query.trim()));
   useEffect(() => {
-    setPicks(prev => {
-      const next = { ...prev };
-      for (const spot of data.spots) {
-        if (!next[spot.id]) {
-          next[spot.id] = spot.custom ? 'must' : spot.defaultPick;
-        }
-      }
-      return next;
-    });
-  }, [data.spots]);
-
-  useEffect(() => {
-    const rec = data.stayAreas.find(item => item.recommended) || data.stayAreas[0];
-    setSelectedStayId(rec ? rec.id : '');
-    setCategoryFilter('all');
-    setBoardStep('spots');
     setLocated({});
-    setActiveSpotId(null);
     setDetailCache({});
-    setSpotNotes({});
-  }, [data.city, data.headline, data.stayAreas]);
+  }, [data.city, data.headline, data.spots]);
 
   const activeSpot = useMemo(
     () => (activeSpotId ? data.spots.find(s => s.id === activeSpotId) || null : null),
@@ -121,25 +136,36 @@ export default function CityDiscoveryBoard({
       detailAbortRef.current?.abort();
       const controller = new AbortController();
       detailAbortRef.current = controller;
-      setDetailLoadingId(spot.id);
-      void fetchSpotDetail(data.city, spot, settings, controller.signal)
+      setDetailError('');setDetailLoadingId(spot.id);
+      void fetchSpotDetail(data.city, spot, settings, controller.signal,{
+        verify:onVerify?async request=>{
+          const result=await onVerify(request);
+          if(result==='skip'&&!request.signal.aborted)skipDetailXhs.current=true;
+          return result;
+        }:undefined,
+        readCount:data.recallSummary?.xhsCount,
+        skipXhs:skipDetailXhs.current||busyAction||loadingMore||data.recallSummary?.xhsNeedsLogin||data.recallSummary?.modelUnavailable,
+        skipModel:data.recallSummary?.modelUnavailable,
+      })
         .then(detail => {
           if (controller.signal.aborted) return;
           setDetailCache(prev => ({ ...prev, [cacheKey]: detail }));
         })
+        .catch(()=>{if(!controller.signal.aborted)setDetailError(spot.id)})
         .finally(() => {
           if (detailAbortRef.current === controller) {
             setDetailLoadingId(null);
           }
         });
     },
-    [data.city, detailCache, settings],
+    [data.city, data.recallSummary, busyAction, loadingMore, detailCache, settings,onVerify],
   );
 
   const openSpotDrawer = (spot: DiscoverySpot) => {
+    if(busyAction||loadingMore)return;
     setActiveSpotId(spot.id);
     setActivePhotoIndex(0);
-    loadSpotDossier(spot, false);
+    if(!withdrawn.has(spot.name))loadSpotDossier(spot, false);
   };
 
   const closeSpotDrawer = () => {
@@ -151,17 +177,20 @@ export default function CityDiscoveryBoard({
   useEffect(() => {
     if (!activeSpotId) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeSpotDrawer();
+      if (event.key === 'Escape'&&!document.querySelector('.atlas-verify[open]')) closeSpotDrawer();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeSpotId]);
 
   useEffect(() => () => detailAbortRef.current?.abort(), []);
+  useEffect(()=>{
+    if(busyAction||loadingMore)closeSpotDrawer();
+  },[busyAction,loadingMore]);
 
   // Quietly resolve Amap coordinates when Amap Web Key is configured.
   useEffect(() => {
-    if (!settings?.hasAmapKey || !data.city.trim()) return;
+    if (!showMap || !settings?.hasAmapKey || !data.city.trim()) return;
     locateAbortRef.current?.abort();
     const controller = new AbortController();
     locateAbortRef.current = controller;
@@ -169,7 +198,7 @@ export default function CityDiscoveryBoard({
     void locateDiscoveryPlaces(
       data.city,
       data.spots,
-      data.stayAreas,
+      [],
       settings,
       controller.signal,
       partial => setLocated(partial),
@@ -181,7 +210,7 @@ export default function CityDiscoveryBoard({
         if (locateAbortRef.current === controller) setLocatingMap(false);
       });
     return () => controller.abort();
-  }, [data.city, data.spots, data.stayAreas, settings]);
+  }, [showMap,data.city, data.spots, settings]);
 
   const counts = useMemo(() => {
     let must = 0;
@@ -196,34 +225,44 @@ export default function CityDiscoveryBoard({
     return { must, maybe, drop };
   }, [data.spots, picks]);
 
-  // Group filtered spots directly by geographic area so spatial clustering is effortless to scan.
-  const groupedAreas = useMemo(() => {
-    const map = new Map<string, typeof data.spots>();
-    for (const spot of data.spots) {
-      if (categoryFilter !== 'all' && spot.category !== categoryFilter) continue;
-      const list = map.get(spot.area) || [];
-      list.push(spot);
-      map.set(spot.area, list);
+  const selectedSpots=data.spots.filter(s=>(picks[s.id]||s.defaultPick)==='must'||((picks[s.id]||s.defaultPick)==='maybe'&&wish[s.id]));
+  const capacity=estimateCapacity(draft,data.spots.filter(s=>!withdrawn.has(s.name)&&picks[s.id]!=='drop'),
+    selectedSpots.filter(s=>!wish[s.id]),selectedSpots.filter(s=>wish[s.id]),discoveryCitiesForDraft(draft).length||1);
+  const range=capacity.min===capacity.max?capacity.max:capacity.min+'–'+capacity.max;
+  const groups=new Map<string,DiscoverySpot[]>();
+  const clusterGroup=new Map<string,string>();
+  for(const spot of visible){
+    if(categoryFilter!=='all' && categoryFilter!==spot.category)continue;
+    const name=withdrawn.has(spot.name)?'已撤回推荐':view==='area'?spot.area:spot.reserve?'其他高德地点':
+      view==='picks'?spot.custom?'我添加的地点':spot.group==='special'?'初到'+data.city:spot.group?visitGroups[spot.group]:'其他去处'
+      :SPOT_CATEGORY_LABELS[spot.category];
+    let section=name;
+    if(view==='picks'&&spot.cluster&&!spot.reserve&&!withdrawn.has(spot.name)){
+      section=clusterGroup.get(spot.cluster)||name;
+      clusterGroup.set(spot.cluster,section);
     }
-    return [...map.entries()];
-  }, [data.spots, categoryFilter]);
-
+    groups.set(section,[...groups.get(section)||[],spot]);
+  }
+  const groupOrder=['初到'+data.city,visitGroups.personal,visitGroups.nearby,visitGroups.culture,visitGroups.outing];
+  const groupedAreas=[...groups.entries()];
+  if(view==='picks'){
+    const rank=(s:string)=>groupOrder.includes(s)?groupOrder.indexOf(s):groupOrder.length;
+    groupedAreas.sort(([a],[b])=>rank(a)-rank(b));
+  }
+  function blocks(spots:DiscoverySpot[]){
+    const grouped=new Map<string,DiscoverySpot[]>();
+    for(const s of spots){
+      const id=view==='picks'&&s.cluster?'cluster:'+s.cluster:s.id;
+      if(!grouped.has(id))grouped.set(id,[]);
+      grouped.get(id)!.push(s);
+    }
+    return [...grouped.values()];
+  }
   const mapMarkers = useMemo<Marker[]>(() => {
     const list: Marker[] = [];
     let order = 1;
-    for (const area of data.stayAreas) {
-      const key = `area:${area.id}`;
-      const place = located[key];
-      if (!place) continue;
-      list.push({
-        key,
-        name: `住 · ${area.name}`,
-        label: area.id === selectedStayId ? `住·${area.name}` : area.name,
-        place,
-        category: 'hotel',
-      });
-    }
-    for (const spot of data.spots) {
+    for (const spot of visible) {
+      if(categoryFilter!=='all'&&spot.category!==categoryFilter)continue;
       const state = picks[spot.id] || spot.defaultPick;
       if (state === 'drop') continue;
       const key = `spot:${spot.id}`;
@@ -239,24 +278,32 @@ export default function CityDiscoveryBoard({
       });
     }
     return list;
-  }, [data.spots, data.stayAreas, located, picks, selectedStayId]);
+  }, [data.spots, located, picks, categoryFilter, view, wish, query]);
 
   const currentSelection = (): DiscoverySelection => {
     const mustNames: string[] = [];
-    const dropNames: string[] = [];
+    const dropNames: string[] = [],maybeNames:string[]=[];
     const namedNotes: Record<string, string> = {};
     for (const spot of data.spots) {
       const state = picks[spot.id] || spot.defaultPick;
       if (state === 'must') mustNames.push(spot.name);
       else if (state === 'drop') dropNames.push(spot.name);
+      else if(wish[spot.id])maybeNames.push(spot.name);
       const note = spotNotes[spot.id]?.trim();
       if (note && state !== 'drop') namedNotes[spot.name] = note;
     }
-    const stayArea = data.stayAreas.find(item => item.id === selectedStayId) || null;
-    return { mustNames, dropNames, stayArea, spotNotes: namedNotes };
+    const releasedNames=draft.mustVisit.split(/[、,，;；\n]/).map(n=>n.trim()).filter(name=>name&&
+      data.spots.some(s=>landmarkKey(s.name,data.city)===landmarkKey(name,data.city)&&(picks[s.id]||s.defaultPick)!=='must'));
+    return { mustNames, maybeNames, dropNames, releasedNames, travelResearch:boardClues(data,mustNames,maybeNames,dropNames), spotResearch:selectedResearch(data,mustNames,maybeNames), stayArea:null, spotNotes: namedNotes };
   };
 
+  useEffect(()=>{onSelection(currentSelection())},[picks,wish,spotNotes,data,draft.mustVisit]);
+  const toggleWish=(id:string)=>{
+    setPicks(prev=>({...prev,[id]:'maybe'}));
+    setWish(prev=>({...prev,[id]:!prev[id]}));
+  };
   const toggleMust = (id: string, current: SpotPickState) => {
+    setWish(prev=>({...prev,[id]:false}));
     setPicks(prev => ({
       ...prev,
       [id]: current === 'must' ? 'maybe' : 'must',
@@ -264,353 +311,189 @@ export default function CityDiscoveryBoard({
   };
 
   const toggleDrop = (id: string, current: SpotPickState) => {
+    setWish(prev=>({...prev,[id]:false}));
     setPicks(prev => ({
       ...prev,
       [id]: current === 'drop' ? 'maybe' : 'drop',
     }));
   };
 
-  const handleAddCustom = () => {
-    const trimmed = customName.trim();
+  const handleAddCustom = (choice?:AmapSpotSuggestion) => {
+    const trimmed = choice?.name||customName.trim();
     if (!trimmed) return;
-    onAddCustomSpot(trimmed);
+    const known=data.spots.find(s=>landmarkKey(s.name,data.city)===landmarkKey(trimmed,data.city));
+    if(known){setPicks(p=>({...p,[known.id]:'must'}));setWish(p=>({...p,[known.id]:false}))}
+    setCategoryFilter('all');setQuery('');setView('picks');
+    onAddCustomSpot(trimmed,choice?.district);
     setCustomName('');
   };
 
-  const selectedStay = data.stayAreas.find(item => item.id === selectedStayId) || null;
+  const locked=busyAction||loadingMore;
+  const summary=data.recallSummary;
+  const webPages=data.workspace?.pages.filter(p=>p.body)||[];
+  const areas=new Set(selectedSpots.map(s=>s.area));
+  const overlaps=selectedSpots.filter(s=>s.alternativeTo&&selectedSpots.some(p=>p.id!==s.id&&s.alternativeTo!.includes(p.name)));
+  async function refine(question:string){
+    if(locked)return;
+    detailAbortRef.current?.abort();
+    if(await onRefine(currentSelection(),question)){
+      setHint('');setView('picks');setQuery('');setCategoryFilter('all');
+      setShowChoices(false);
+      requestAnimationFrame(()=>boardRef.current?.querySelector('.explore-answer')?.scrollIntoView({block:'start'}));
+    }
+  }
+  const navigate=<div className="explore-next">
+    <button type="button" disabled={locked} className="primary" onClick={()=>onBuildSkeleton(currentSelection())}>
+      {busyAction?<LoaderCircle size={16} className="spin"/>:<Sparkles size={15}/>}先看路线初稿</button>
+    <button type="button" className="text-button" disabled={locked} onClick={()=>onGenerateFull(currentSelection())}>直接生成行程 <ArrowRight size={16}/></button>
+  </div>;
 
   return (
-    <section className="menu-board" aria-label="城市点菜台与落脚片区决策">
-      {/* Clean Header + 2-Step Tabs */}
-      <header className="menu-board-head">
-        <div>
-          <h3>{data.headline}</h3>
-          <p>{data.intro}</p>
-        </div>
-        <button
-          type="button"
-          className="text-button"
-          disabled={busyAction || loadingMore}
-          onClick={onRegenerate}
-        >
-          <RefreshCw size={13} /> 重出清单
-        </button>
-      </header>
-
-      <div className="menu-step-bar" role="tablist" aria-label="点菜步骤">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={boardStep === 'spots'}
-          className={`menu-step-tab ${boardStep === 'spots' ? 'is-active' : ''}`}
-          onClick={() => setBoardStep('spots')}
-        >
-          <span>1. 挑想去的地方</span>
-          <small>已锁 {counts.must} 处必去{counts.drop > 0 ? ` · 划掉 ${counts.drop}` : ''}</small>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={boardStep === 'stay'}
-          className={`menu-step-tab ${boardStep === 'stay' ? 'is-active' : ''}`}
-          onClick={() => setBoardStep('stay')}
-        >
-          <span>2. 选落脚住宿片区</span>
-          <small>{selectedStay ? selectedStay.name : '不限片区'}</small>
-        </button>
+    <section ref={boardRef} className="explorer" aria-label={data.city+'景点探索'}>
+      <div className="explore-bar">
+        <button type="button" className="text-button" disabled={busyAction} onClick={onBack}>
+          <ArrowLeft size={15}/>修改旅行需求</button>
+        <span>{data.city} · {draft.startDate.slice(5).replace('-','月')}日 — {draft.endDate.slice(5).replace('-','月')}日</span>
+        <button type="button" className="text-button" disabled={locked} onClick={onRegenerate}>
+          <RefreshCw size={14}/> 重新调研</button>
       </div>
-
-      {/* STEP 1: Clean Area-Grouped Editorial Menu */}
-      {boardStep === 'spots' && (
-        <div className="menu-spots-pane">
-          <div className="menu-toolbar-top">
-            <div className="menu-cat-filters" role="group" aria-label="按类别筛选">
-              <button
-                type="button"
-                className={categoryFilter === 'all' ? 'is-active' : ''}
-                onClick={() => setCategoryFilter('all')}
-              >
-                全部 ({data.spots.length})
-              </button>
-              {(['classic', 'hidden', 'food', 'stroll'] as SpotCategory[]).map(cat => {
-                const count = data.spots.filter(s => s.category === cat).length;
-                if (!count) return null;
-                return (
-                  <button
-                    type="button"
-                    key={cat}
-                    className={categoryFilter === cat ? 'is-active' : ''}
-                    onClick={() => setCategoryFilter(cat)}
-                  >
-                    {SPOT_CATEGORY_LABELS[cat]}
-                  </button>
-                );
-              })}
-            </div>
-
-            {settings?.hasAmapKey && (
-              <button
-                type="button"
-                className="text-button menu-map-toggle"
-                onClick={() => setShowMap(v => !v)}
-              >
-                <MapPin size={13} />
-                {locatingMap
-                  ? `定位中 (${mapMarkers.length})`
-                  : showMap
-                    ? '收起分布图'
-                    : `看高德分布图 (${mapMarkers.length})`}
-              </button>
-            )}
-          </div>
-
-          <p className="menu-legend-hint">
-            左侧勾「必去」 · 点名称看图文与口碑 · 右侧「×」划掉
-          </p>
-
-          {showMap && settings?.hasAmapKey && mapMarkers.length > 0 && (
-            <div className="menu-map-shell">
-              <PlaceMap
-                markers={mapMarkers}
-                selected={focusedMapKey}
-                onSelect={key => setFocusedMapKey(key)}
-              />
-            </div>
-          )}
-
-          {/* Area-Grouped Hairline Menu List */}
-          <div className="menu-area-groups">
-            {groupedAreas.map(([areaName, spots]) => (
-              <div key={areaName} className="menu-area-group">
-                <div className="menu-area-heading">
-                  <h4><MapPin size={13} /> {areaName}</h4>
-                  <small>{spots.length} 处</small>
-                </div>
-
-                <ul className="menu-spot-list">
-                  {spots.map(spot => {
-                    const state = picks[spot.id] || spot.defaultPick;
-                    const mapKey = `spot:${spot.id}`;
-                    const hasCoord = Boolean(located[mapKey]);
-                    const hasNote = Boolean(spotNotes[spot.id]?.trim());
-                    return (
-                      <li
-                        key={spot.id}
-                        className={`menu-spot-row state-${state} ${focusedMapKey === mapKey ? 'is-focused' : ''} ${activeSpotId === spot.id ? 'is-drawer-active' : ''}`}
-                      >
-                        <button
-                          type="button"
-                          className={`menu-check-btn ${state === 'must' ? 'is-checked' : ''}`}
-                          aria-pressed={state === 'must'}
-                          aria-label={state === 'must' ? `取消必去 ${spot.name}` : `设为必去 ${spot.name}`}
-                          onClick={() => toggleMust(spot.id, state)}
-                        >
-                          {state === 'must' && <Check size={13} />}
-                        </button>
-
-                        <div
-                          className="menu-spot-main"
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => openSpotDrawer(spot)}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              openSpotDrawer(spot);
-                            }
-                          }}
-                        >
-                          <div className="menu-spot-line1">
-                            <strong>{spot.name}</strong>
-                            {isSpotVisitedInCity(spot.name, visitedCitySpots) && (
-                              <span className="menu-visited-tag">去过</span>
-                            )}
-                            {state === 'must' && <em className="menu-must-tag">必去</em>}
-                            <span className="menu-meta-muted">
-                              {SPOT_CATEGORY_LABELS[spot.category]} · {spot.duration}
-                            </span>
-                            {hasNote && <span className="menu-note-pill">已记灵感</span>}
-                            <span className="menu-detail-cue">
-                              <BookOpen size={11} /> 图文详情
-                            </span>
-                            {hasCoord && showMap && (
-                              <button
-                                type="button"
-                                className="menu-pin-link"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  setFocusedMapKey(mapKey);
-                                }}
-                              >
-                                定位
-                              </button>
-                            )}
-                          </div>
-                          <p className="menu-spot-take">{spot.honestTake}</p>
-                          {spot.pitfallTip && state !== 'drop' && (
-                            <p className="menu-spot-pitfall">
-                              <AlertTriangle size={11} /> {spot.pitfallTip}
-                            </p>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          className="menu-drop-btn"
-                          title={state === 'drop' ? '恢复到候选' : '划掉（不排入行程）'}
-                          aria-label={state === 'drop' ? `恢复 ${spot.name}` : `划掉 ${spot.name}`}
-                          onClick={() => toggleDrop(spot.id, state)}
-                        >
-                          {state === 'drop' ? <RotateCcw size={13} /> : <X size={14} />}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-
-          <div className="menu-bottom-tools">
-            <form
-              className="menu-custom-add"
-              onSubmit={e => {
-                e.preventDefault();
-                handleAddCustom();
-              }}
-            >
-              <input
-                type="text"
-                value={customName}
-                maxLength={60}
-                onChange={e => setCustomName(e.target.value)}
-                placeholder="手动补充心仪的店名或小众地点…"
-              />
-              <button type="submit" className="secondary small" disabled={!customName.trim()}>
-                <Plus size={14} /> 加入必去
-              </button>
-            </form>
-
-            <button
-              type="button"
-              className="text-button"
-              disabled={loadingMore || busyAction}
-              onClick={onLoadMore}
-            >
-              {loadingMore ? <LoaderCircle size={13} className="spin" /> : <Sparkles size={13} />}
-              {loadingMore ? '挖掘中…' : '补充一批小众去处'}
-            </button>
-          </div>
+      <header className="explore-title">
+        <h2>{data.headline}</h2>
+        <p>{data.intro}</p>
+        <p className="pick-guide">{capacity.max?'本城建议选 '+range+' 处':'本城时间有限，优先选短时体验'} · 必去优先安排，想去看余量</p>
+      </header>
+      {data.criteria&&data.criteria!==discoveryCriteria(draft)&&<p role="status">旅行需求已变更。重新调研可更新推荐，已选地点会保留。</p>}
+      {summary&&<div className="explore-sources">
+        <details><summary>调研来源　高德 {summary.amapCount} 处 · 已读网页 {summary.pagesRead||0} 篇 · 小红书 {summary.xhsCount} 篇</summary>
+          <small>网页搜索结果 {summary.webCount} 条 · 小红书检索 {summary.searches||0} 次</small>
+          {summary.diagnostics&&<details><summary>查看精选过程</summary><small>{summary.diagnostics.join(' · ')}</small></details>}
+          {webPages.map(page=><button key={page.url} type="button" onClick={()=>void openExternal(page.url)}>{page.title} ↗</button>)}
+          {summary.reviewedNotes?.map(note=><button key={note.url} type="button" onClick={()=>void openStudyNote(note.url).catch(()=>openExternal(note.url))}>
+            {note.title} · 正文{note.comments?'及 '+note.comments+' 条评论':''} ↗</button>)}
+        </details>
+        {summary.studyReason&&<span>{summary.studyReason}</span>}
+        {summary.xhsUnavailable&&<span>本次未能继续读取小红书</span>}
+        {summary.xhsNeedsLogin&&<button className="text-button" type="button" onClick={()=>void queryXiaohongshuPage('open').then(()=>setNoteMessage('登录后可追问补查或重新调研。')).catch(()=>setNoteMessage('暂时无法打开小红书。'))}>小红书需要登录或验证 ↗</button>}
+        {noteMessage&&<span>{noteMessage}</span>}
+      </div>}
+      {latest&&<section className="explore-answer" aria-live="polite">
+        <div>
+          <strong>{latest.question}</strong>
+          <p>{latest.answer}</p>
+          {!!latest.removed?.length&&<span>撤回推荐 · {latest.removed.join('、')}</span>}
+          {!!latest.added?.length&&<span>新增推荐 · {latest.added.join('、')}</span>}
+          {data.dialogue&&data.dialogue.length>1&&<details><summary>之前的问答</summary>
+            {data.dialogue.slice(0,-1).map((v,i)=><p key={i}><b>{v.question}</b><br/>{v.answer}</p>)}
+          </details>}
         </div>
-      )}
-
-      {/* STEP 2: Clean Stay Neighborhood Comparison */}
-      {boardStep === 'stay' && (
-        <div className="menu-stay-pane">
-          <div className="menu-stay-intro">
-            <p>
-              <BedDouble size={15} /> 先选落脚片区，后续携程查酒店和每天起终点都会优先围绕这里展开。
-            </p>
-            <button
-              type="button"
-              className={`menu-stay-any ${selectedStayId === '' ? 'is-selected' : ''}`}
-              onClick={() => setSelectedStayId('')}
-            >
-              不限片区（交给助手权衡）
-            </button>
+      </section>}
+      <div className="explore-body">
+        <button type="button" className="explore-summary" aria-expanded={showChoices} onClick={()=>{
+          setShowChoices(!showChoices);boardRef.current?.querySelector('.explore-body')?.scrollIntoView({block:'start'});
+        }}>
+          <span aria-live="polite">必去 {counts.must} · 想去 {selectedSpots.length-counts.must}
+            {capacity.required>capacity.available?' · 必去偏多':capacity.combined>capacity.available?' · 时间偏紧':''}</span>
+          <span>{showChoices?'收起选择':'我的选择与下一步'} <ArrowRight size={14}/></span>
+        </button>
+        <div className="explore-list">
+          <nav className="explore-tabs" aria-label="浏览方式">
+            {([['picks',summary?.localOnly?'本地初筛':'为你推荐'],['all','全部地点'],['area','按片区'],['map','地图']] as const).map(([v,label])=>
+              <button key={v} type="button" aria-pressed={view===v} onClick={()=>{setView(v);setQuery('');setCategoryFilter('all')}}>{label}</button>)}
+          </nav>
+          <div className="explore-filter">
+            <input aria-label={view==='picks'?'搜索推荐地点':'搜索全部地点'} type="search" placeholder={view==='picks'?'搜索推荐地点或片区':'搜索全部地点或片区'} value={query} onChange={e=>setQuery(e.target.value)}/>
+            <select aria-label="筛选类别" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value as SpotCategory|'all')}>
+              <option value="all">全部类别</option>
+              {SPOT_CATEGORY_ORDER.map(c=><option key={c} value={c}>{SPOT_CATEGORY_LABELS[c]}</option>)}
+            </select>
           </div>
-
-          <div className="menu-stay-grid" role="radiogroup" aria-label="选择优先落脚的住宿片区">
-            {data.stayAreas.map(area => {
-              const active = selectedStayId === area.id;
-              return (
-                <button
-                  type="button"
-                  key={area.id}
-                  role="radio"
-                  aria-checked={active}
-                  className={`menu-stay-card ${active ? 'is-selected' : ''}`}
-                  onClick={() => setSelectedStayId(area.id)}
-                >
-                  <div className="menu-stay-top">
-                    <strong>{area.name}</strong>
-                    {area.recommended && <em>顺路首推</em>}
-                    {active && <span className="menu-stay-check"><Check size={13} /> 已选</span>}
-                  </div>
-                  <p className="menu-stay-vibe">{area.vibe}</p>
-                  <dl className="menu-stay-dl">
-                    <div><dt>通勤</dt><dd>{area.commuteSummary}</dd></div>
-                    <div><dt>价位</dt><dd>{area.priceBand}</dd></div>
-                    <div><dt>适合</dt><dd>{area.bestFor}</dd></div>
-                  </dl>
-                  <p className="menu-stay-caveat">
-                    <AlertTriangle size={12} /> 短板：{area.caveat}
-                  </p>
+          {showMap&&<div className="explore-map">
+            {!settings?.hasAmapKey?<p>在设置中连接高德后，可查看地点分布。</p>:<>
+              {locatingMap&&<small role="status">正在定位 · 已找到 {mapMarkers.length} 处</small>}
+              {mapMarkers.length?<div className="menu-map-shell"><PlaceMap markers={mapMarkers} selected={focusedMapKey} onSelect={key=>{
+                setFocusedMapKey(key);
+                const spot=data.spots.find(s=>'spot:'+s.id===key);
+                if(spot)openSpotDrawer(spot);
+              }}/></div>:!locatingMap&&<p>暂时没有可定位的地点。</p>}
+            </>}
+          </div>}
+          {!groupedAreas.length&&<p>没有匹配的地点。{view==='picks'?
+            <button type="button" className="text-button" onClick={()=>{setView('all');setCategoryFilter('all')}}>在全部地点中查找 →</button>:'试试其他关键词，或手动加入。'}</p>}
+          {groupedAreas.map(([name,spots])=><section className="explore-group" key={name}>
+            <h3>{name}<small>{spots.length} 处</small></h3>
+            {blocks(spots).map(block=>{
+              const cards=block.map(spot=>{
+              const state=picks[spot.id]||spot.defaultPick;
+              const feedback=travelSignal(spot.sources||[]);
+              const mapKey='spot:'+spot.id;
+              return <article key={spot.id} className={'explore-item '+(state==='drop'?'excluded':focusedMapKey===mapKey?'focused':'')}>
+                <button type="button" className="explore-open" aria-label={'查看'+spot.name+'详情'} onClick={()=>openSpotDrawer(spot)}>
+                  <SpotThumb spot={spot} city={settings?.hasAmapKey&&!spot.reserve?data.city:undefined}/>
+                  <span className="explore-copy">
+                    <strong>{spot.name}{isSpotVisitedInCity(spot.name,visitedCitySpots)&&<small>去过</small>}</strong>
+                    <small>{spot.reserve?'高德候选 · ':''}{spot.cluster||spot.area} · {spot.duration}{spot.distanceHint?' · '+spot.distanceHint:''}</small>
+                    <span>{spot.honestTake}</span>
+                    {spot.fit&&spot.fit!==spot.honestTake&&<span className="explore-fit">{spot.fit}</span>}
+                    {spot.alternativeTo&&<small>{spot.alternativeTo}</small>}
+                    {feedback.label&&<em>{feedback.label}</em>}
+                    {spotNotes[spot.id]?.trim()&&<small>已写小记</small>}
+                  </span>
                 </button>
-              );
+                <div className="explore-actions">
+                  <button type="button" disabled={locked} aria-label={'必去 '+spot.name} aria-pressed={state==='must'} onClick={()=>toggleMust(spot.id,state)}>必去</button>
+                  <button type="button" disabled={locked} aria-label={'想去 '+spot.name} aria-pressed={!!wish[spot.id]&&state==='maybe'} onClick={()=>toggleWish(spot.id)}>想去</button>
+                  <button type="button" disabled={locked} aria-label={'不去 '+spot.name} aria-pressed={state==='drop'} onClick={()=>toggleDrop(spot.id,state)}>不去</button>
+                  {showMap&&located[mapKey]&&<button type="button" onClick={()=>{setFocusedMapKey(mapKey);boardRef.current?.querySelector('.explore-map')?.scrollIntoView({block:'center'})}}>定位</button>}
+                  <button type="button" className="explore-read" onClick={()=>openSpotDrawer(spot)}><BookOpen size={14}/>详情</button>
+                </div>
+              </article>;
+              });
+              if(block.length===1)return cards;
+              return <details className="explore-cluster" key={block[0].cluster} open>
+                <summary><strong>{block[0].cluster}</strong> · {block.length} 处可一起逛
+                  <small>{block.map(s=>s.name).join('、')}</small></summary>
+                {cards}
+              </details>;
             })}
-          </div>
+          </section>)}
         </div>
-      )}
-
-      {/* Clean Unified Action Footer */}
-      <footer className="menu-board-footer">
-        {boardStep === 'spots' ? (
-          <>
-            <span className="menu-footer-summary">
-              已锁 <strong>{counts.must}</strong> 处必去 · 住宿：{selectedStay ? selectedStay.name : '不限'}
-            </span>
-            <div className="menu-footer-cta">
-              <button
-                type="button"
-                className="secondary"
-                disabled={busyAction}
-                onClick={() => setBoardStep('stay')}
-              >
-                下一步：选住宿片区 <ArrowRight size={14} />
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={busyAction}
-                onClick={() => onGenerateFull(currentSelection())}
-              >
-                直接按所选生成行程 <ArrowRight size={15} />
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="secondary"
-              disabled={busyAction}
-              onClick={() => setBoardStep('spots')}
-            >
-              <ArrowLeft size={14} /> 返回调去处
-            </button>
-            <div className="menu-footer-cta">
-              <button
-                type="button"
-                className="secondary"
-                disabled={busyAction}
-                onClick={() => onBuildSkeleton(currentSelection())}
-              >
-                {busyAction ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
-                先看每日骨架
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={busyAction}
-                onClick={() => onGenerateFull(currentSelection())}
-              >
-                按所选生成完整行程 <ArrowRight size={15} />
-              </button>
-            </div>
-          </>
-        )}
-      </footer>
+        <aside className={'explore-side'+(showChoices?' is-open':'')} aria-label="我的选择">
+          <h3>我的选择 <small>{data.city}</small></h3>
+          {loadingMore&&<div role="status">{progress}<button type="button" className="text-button" onClick={onCancel}>取消</button></div>}
+          {navigate}
+          <div className="explore-side-content">
+          <Capacity draft={draft} board={data} capacity={capacity} settings={settings} locked={locked}
+            choices={currentSelection()} onAdopt={(action,spots)=>{
+              const next={...picks},wanted={...wish};
+              for(const s of spots){next[s.id]='maybe';wanted[s.id]=action!=='remove'}
+              setPicks(next);setWish(wanted);
+            }}/>
+          {selectedSpots.length>0&&<div className="explore-basket">
+            {selectedSpots.map(spot=><div key={spot.id}>
+              <button type="button" onClick={()=>openSpotDrawer(spot)}>{spot.name}</button>
+              <small>{wish[spot.id]?'想去':'必去'}</small>
+              <button type="button" disabled={locked} aria-label={'移除 '+spot.name} onClick={()=>{setWish(p=>({...p,[spot.id]:false}));setPicks(p=>({...p,[spot.id]:'maybe'}))}}><X size={14}/></button>
+            </div>)}
+          </div>}
+          {areas.size>1&&<small>分布在 {areas.size} 个片区，建议按区安排。</small>}
+          {overlaps.map(s=><small key={s.id}>{s.name} · {s.alternativeTo}</small>)}
+          {counts.drop>0&&<details><summary>已排除 {counts.drop} 处</summary>{data.spots.filter(s=>picks[s.id]==='drop').map(s=>
+            <button type="button" className="text-button" disabled={locked} key={s.id} onClick={()=>toggleDrop(s.id,'drop')}>恢复 {s.name}</button>)}</details>}
+          <form className="explore-add" onSubmit={e=>{e.preventDefault();handleAddCustom()}}>
+            <input aria-label="手动添加地点" placeholder="输入地点，加入必去" disabled={locked} value={customName} maxLength={60} onChange={e=>setCustomName(e.target.value)}/>
+            <button aria-label="加入必去" type="submit" disabled={!customName.trim()||locked}><Plus size={18}/></button>
+          </form>
+          {!!suggestions.length&&<div className="atlas-results">{suggestions.map(p=><button disabled={locked} key={p.id} type="button" onClick={()=>handleAddCustom(p)}>{p.name} · {p.district} {p.address}</button>)}</div>}
+          <section className="explore-ask">
+            <h4>问问旅行顾问</h4>
+            <form onSubmit={e=>{e.preventDefault();if(hint.trim())void refine(hint.trim())}}>
+              <textarea aria-label="追问旅行顾问" rows={2} maxLength={300} value={hint} onChange={e=>setHint(e.target.value)} disabled={locked} placeholder="想看海，有哪些地方值得专程去？"/>
+              <button type="submit" disabled={locked||!hint.trim()}>提问 <ArrowRight size={14}/></button>
+            </form>
+          </section>
+          </div>
+        </aside>
+      </div>
       {/* Right-Side Editorial Spot Detail Drawer */}
       {activeSpot && (() => {
         const cacheKey = `${data.city}:${activeSpot.id}`;
@@ -638,7 +521,7 @@ export default function CityDiscoveryBoard({
               <header className="spot-drawer-head">
                 <div className="spot-drawer-title-wrap">
                   <div className="spot-drawer-kicker">
-                    <span>{SPOT_CATEGORY_LABELS[activeSpot.category]}</span>
+                    <span>{withdrawn.has(activeSpot.name)?'已撤回推荐':activeSpot.reserve?'高德候选':SPOT_CATEGORY_LABELS[activeSpot.category]}</span>
                     <span>·</span>
                     <span>{activeSpot.area}</span>
                     <span>·</span>
@@ -655,8 +538,8 @@ export default function CityDiscoveryBoard({
                   <button
                     type="button"
                     className="spot-drawer-icon-btn"
-                    title="上一道"
-                    aria-label="上一道"
+                    title="上一个景点"
+                    aria-label="上一个景点"
                     disabled={!prevSpot}
                     onClick={() => prevSpot && openSpotDrawer(prevSpot)}
                   >
@@ -665,8 +548,8 @@ export default function CityDiscoveryBoard({
                   <button
                     type="button"
                     className="spot-drawer-icon-btn"
-                    title="下一道"
-                    aria-label="下一道"
+                    title="下一个景点"
+                    aria-label="下一个景点"
                     disabled={!nextSpot}
                     onClick={() => nextSpot && openSpotDrawer(nextSpot)}
                   >
@@ -677,7 +560,7 @@ export default function CityDiscoveryBoard({
                     className="spot-drawer-icon-btn"
                     title="刷新图文与口碑"
                     aria-label="刷新图文与口碑"
-                    disabled={detailLoadingId === activeSpot.id}
+                    disabled={withdrawn.has(activeSpot.name)||detailLoadingId === activeSpot.id}
                     onClick={() => loadSpotDossier(activeSpot, true)}
                   >
                     <RefreshCw size={14} className={detailLoadingId === activeSpot.id ? 'spin' : ''} />
@@ -699,7 +582,7 @@ export default function CityDiscoveryBoard({
                 {loadingDetail ? (
                   <div className="spot-drawer-loading">
                     <LoaderCircle size={18} className="spin" />
-                    <span>正在搜集「{activeSpot.name}」的实景图与全网真实口碑…</span>
+                    <span>正在查看「{activeSpot.name}」的照片和攻略…</span>
                   </div>
                 ) : heroPhoto ? (
                   <div className="spot-gallery">
@@ -727,33 +610,33 @@ export default function CityDiscoveryBoard({
                       </div>
                     )}
                   </div>
-                ) : (
-                  <div className="spot-gallery-empty">
-                    <p className="spot-gallery-empty-tagline">{detail?.tagline || activeSpot.honestTake}</p>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => void openExternal(xhsUrl)}
-                    >
-                      去小红书看最新实拍图 <ExternalLink size={12} />
-                    </button>
-                  </div>
-                )}
+                ) : null}
 
                 {/* Editorial Story */}
                 <section className="spot-drawer-section">
                   {detail?.tagline && heroPhoto && <p className="spot-drawer-tagline">{detail.tagline}</p>}
                   <p className="spot-drawer-story">{detail?.story || activeSpot.honestTake}</p>
 
+                  {activeSpot.fit&&<p className="spot-drawer-story"><strong>为什么适合你</strong><br/>{activeSpot.fit}</p>}
+                  {activeSpot.pitfallTip&&<p>{activeSpot.pitfallTip}</p>}
+                  {activeSpot.webSources?.map(s=><div key={s.url} className="spot-note-reference">
+                    <small>网页正文摘录</small><p>{s.excerpt}</p>
+                    <button type="button" className="text-button" onClick={()=>void openExternal(s.url)}>{s.title} ↗</button>
+                  </div>)}
+                  {activeSpot.sources?.map(source=><div key={source.url+source.excerpt} className="spot-note-reference">
+                    <small>小红书 · {source.kind}摘录 · {source.stance}</small>
+                    <p>…{source.excerpt}…</p>
+                    <button type="button" className="text-button" onClick={()=>void openStudyNote(source.url).catch(()=>openExternal(source.url))}>{source.title} ↗</button>
+                  </div>)}
                   <dl className="spot-practical-list">
                     <div>
-                      <dt><Clock size={12} /> 最佳时段</dt>
+                      <dt><Clock size={12} /> 游览建议</dt>
                       <dd>{detail?.bestTime || `建议预留 ${activeSpot.duration}`}</dd>
                     </div>
-                    <div>
+                    {detail?.howToEnjoy&&<div>
                       <dt><Compass size={12} /> 怎么玩最顺</dt>
-                      <dd>{detail?.howToEnjoy || activeSpot.honestTake}</dd>
-                    </div>
+                      <dd>{detail.howToEnjoy}</dd>
+                    </div>}
                     <div>
                       <dt><Ticket size={12} /> 消费与预约</dt>
                       <dd>{detail?.costHint || '以现场或官方预约公告为准'}</dd>
@@ -767,29 +650,29 @@ export default function CityDiscoveryBoard({
                   </dl>
                 </section>
 
-                {/* Community Digest: Praise vs Pitfalls */}
-                <section className="spot-drawer-section">
-                  <h5 className="spot-drawer-subheading">全网真实口碑提炼</h5>
+                {detail&&activeSpot.sources?.some(s=>s.stance!=='中性')&&<section className="spot-drawer-section">
+                  <h5 className="spot-drawer-subheading">已读笔记中的游客反馈</h5>
                   <div className="spot-digest-grid">
                     <div className="spot-digest-col is-praise">
-                      <h6><ThumbsUp size={12} /> 大家都在夸</h6>
+                      <h6><ThumbsUp size={12} /> 推荐理由</h6>
                       <ul>
-                        {(detail?.communityPraise || [activeSpot.honestTake]).map((line, i) => (
+                        {(detail?.communityPraise || ['正在核对游客反馈…']).map((line, i) => (
                           <li key={i}>{line}</li>
                         ))}
                       </ul>
                     </div>
                     <div className="spot-digest-col is-warn">
-                      <h6><ThumbsDown size={12} /> 真实劝退 / 避坑</h6>
+                      <h6><ThumbsDown size={12} /> 提醒与分歧</h6>
                       <ul>
-                        {(detail?.communityWarnings || [activeSpot.pitfallTip || '节假日人流偏多，建议错峰。']).map((line, i) => (
+                        {(detail.communityWarnings).map((line, i) => (
                           <li key={i}>{line}</li>
                         ))}
                       </ul>
                     </div>
                   </div>
-                </section>
+                </section>}
 
+                {detailError===activeSpot.id&&<small>资料暂未返回，可稍后重试。</small>}
                 {/* Real Web Notes / Community Posts */}
                 {detail && detail.notes.length > 0 && (
                   <section className="spot-drawer-section">
@@ -837,7 +720,7 @@ export default function CityDiscoveryBoard({
                 {/* Personal Note / Paste Xiaohongshu Inspiration */}
                 <section className="spot-drawer-section">
                   <label className="spot-personal-note">
-                    <span><NotebookPen size={12} /> 我的小记（可贴入小红书机位、招牌菜或想去的理由，排行程时会自动采纳）</span>
+                    <span><NotebookPen size={12} /> 我的小记 · 排行程时参考</span>
                     <textarea
                       rows={2}
                       maxLength={240}
@@ -850,6 +733,7 @@ export default function CityDiscoveryBoard({
               </div>
 
               <footer className="spot-drawer-footer">
+                <button type="button" className="secondary" aria-pressed={!!wish[activeSpot.id]} onClick={()=>toggleWish(activeSpot.id)}>{wish[activeSpot.id]?'取消想去':'想去'}</button>
                 <button
                   type="button"
                   className="secondary"

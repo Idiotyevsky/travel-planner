@@ -1,8 +1,8 @@
 import { budgetCategory } from './budget-category';
-import { budgetOverview, isOutsideBudgetLabel } from './budget-limits';
+import { totalBudget, budgetOverview, isOutsideBudgetLabel } from './budget-limits';
 import { bookingPaymentKey, netBookingPayment, paymentBudgetProjection } from './booking-payments';
 import { bookingRows, type BookingRow } from './booking-workbench';
-import type { SavedTrip } from './types';
+import { budgetKnownAmount, type SavedTrip } from './types';
 import { withoutUnsettledFareCosts } from './booking-fares';
 import { hasChildren } from './travel-party';
 import { hotelQuoteChecks } from './hotel-quotes';
@@ -33,4 +33,19 @@ export function tripBudgetOverview(trip: SavedTrip) {
   const credit = paid.appliedCreditMinor + (trip.draft.budgetHardLimit ? paid.possibleCreditMinor : 0);
   return budgetOverview(forecast.plan, trip.draft, { overage: paid.overageMinor / 100, paidFloor: paidFloor / 100,
     unknowns: pending.size + unknowns, credit: credit / 100 });
+}
+
+export function transportBudgetAction(trip: SavedTrip) {
+  const {draft,plan}=trip;
+  if (!draft.includeTransport || draft.transport==='自驾') return;
+  const rows=plan.budget.filter(row=>budgetCategory(row.category)==='intercity' && !isOutsideBudgetLabel(row.category));
+  const cost=rows.reduce((sum,row)=>sum+budgetKnownAmount(row),0);
+  const gap=Math.round((cost-totalBudget(draft))*100)/100;
+  if(gap<=0) return;
+  return {
+    title:'重新比较往返交通',
+    saving:null,
+    tradeoff:`仅城际交通已估 ¥${Math.round(cost*100)/100}，超出全程预算 ¥${gap}。单靠调整住宿和餐饮无法达标。`,
+    instruction:'按出行日期重新查询去程和返程，优先比较符合时间要求的低价组合，按全员票价及接驳费重算总价。保留已订项目、固定安排与必去地点，按车次或航班重排首末日。若仍超预算，说明最低可行方案的差额，不能虚构低价或擅自改期。'
+  };
 }

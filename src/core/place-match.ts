@@ -12,18 +12,27 @@ export function placeFits(name: string, place: Place, category?: string): boolea
   if (/站$/.test(name) && !/地铁|公交/.test(name)) return !/地铁站|公交车站|住宿|餐饮|停车场/.test(type);
   return true;
 }
+// A county prefix can be part of the landmark's identity, not redundant geography.
+export function countyHomonym(name:string, place:Place){
+  const county=place.district?.match(/^(.{2,})县$/)?.[1];
+  return !!county && key(place.name).startsWith(county) && !key(name).includes(county)
+    && /寺$|古镇$|博物馆$|公园$|纪念馆$/.test(key(name));
+}
 export function matchPlace(name: string, places: Place[], category?: string): Place | undefined {
   const scored = places.filter(place => placeFits(name, place, category) && place.precision !== 'city').map(place => {
     const prefixes = [place.city, place.district].filter((value): value is string => !!value).flatMap(value => [value, value.replace(/市|区|县$/, '')]).sort((a, b) => b.length - a.length);
     const normalize = (value: string) => { let text = key(value); for (const prefix of prefixes) if (text.startsWith(prefix) && text.length > prefix.length + 1) text = text.slice(prefix.length); return text; };
     const query = normalize(name), poi = normalize(place.name);
+    if (countyHomonym(name,place)) return {place,score:0};
     const exact = query === poi;
+    const templeAlias = query.length>=3 && query.endsWith('寺') && poi==='大'+query
+      && /寺庙|风景名胜/.test(place.type||'');
     const suffix = poi.length >= 3 && query.endsWith(poi);
     // A scenic POI can match administrative prefixes; a branch shop containing a landmark cannot win.
     const contains = query.length >= 4 && poi.includes(query) && !/店|餐|住宿|酒店|停车|检票|售票/.test(poi.slice(poi.indexOf(query) + query.length));
     const direction = query.match(/古城([东南西北])门$/)?.[1];
     const wallArea = direction && new RegExp(`^(?:.*古城)?${direction}城墙$`).test(poi) && !!place.city && name.startsWith(place.city.replace(/市$/, ''));
-    const baseScore = exact ? 100 : suffix ? 85 : contains ? 70 : wallArea ? 60 : 0;
+    const baseScore = exact ? 100 : templeAlias ? 94 : suffix ? 85 : contains ? 70 : wallArea ? 60 : 0;
     const type = place.type || '';
     const typeBonus = baseScore > 0 && category === 'sight'
       ? (/风景名胜|旅游景点|文物古迹|公园广场|特色商业街|步行街/.test(type) ? 5 : /交通地名|道路名|普通地名/.test(type) ? -5 : 0)

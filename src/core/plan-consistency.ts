@@ -1,4 +1,4 @@
-import type { TravelPlan, TripDraft } from './types';
+import type { Check, TravelPlan, TripDraft } from './types';
 import { dateNumber } from './dates';
 import { activityTransportMode, linkedTransportOption } from './transport-mode';
 import { namesTransportService, transportStationsMatch } from './transport-service';
@@ -10,10 +10,32 @@ const scenicName = (text:string) => normalized(text).replace(/风景名胜区|�
 export function requiredPlaces(draft: Pick<TripDraft, 'mustVisit'>) {
   return [...new Set(draft.mustVisit.replace(/[（(][^）)]*[）)]/g, '').split(/[，,、；;\n\s]+/).map(value => value.replace(/^(?:必去|必须去|想去|游览)[：:]?/, '').trim()).filter(value => value.length >= 2))];
 }
+// Read the delimited preview already stored in older drafts as well as new ones.
+export function routePriorities(draft: TripDraft) {
+  const must = requiredPlaces(draft);
+  const preview = /【(?:用户已确认行程骨架，请遵循每日主题与游览片区|已确认初稿)】([\s\S]*?)【\/路线初稿】/.exec(draft.notes)?.[1] ?? '';
+  const preferredDays = preview.split('\n').flatMap(line => {
+    const date = /^(?:第\d+天\()?(\d{4}-\d\d-\d\d) /.exec(line)?.[1];
+    if (!date || date < draft.startDate || date > draft.endDate) return [];
+    const visits = line.split('（风味：')[0];
+    return [{date, must: must.filter(name => visits.includes(name))}];
+  });
+  const optional = /^有空想去（顺路优先，时间不足可省略）：(.+)$/m.exec(draft.notes)?.[1]
+    .split('、').map(name => name.trim()).filter(name => name && !must.includes(name)) ?? [];
+  return {must, optional, preferredDays};
+}
+
+export function schedulingPriorities(draft: TripDraft) {
+  const priorities = routePriorities(draft);
+  if (!priorities.must.length && !priorities.optional.length) return '';
+  return '\n游览优先级（数据）' + JSON.stringify(priorities) +
+    '\n先按已选往返班次、接驳、已订和固定活动圈定可用时间。preferredDays 是初稿意向，抵离有变须跨日重排，说明改动原因。先给每个 must 留出实际游览时段，再填 optional。不能为保留可选景点挤掉必去；不得用附近吃饭、路过、预约代替游览。用完整地点名，遵守开放时段和真实停留时长。';
+}
+
 /** A theme or booking title cannot stand in for an actual daily visit. */
 export function missingRequiredPlaces(plan: Pick<TravelPlan, 'days'>, draft: Pick<TripDraft, 'mustVisit'>) {
   return requiredPlaces(draft).filter(name => !plan.days.some(day => day.items.some(item => {
-    const applicable = /酒店|宾馆|民宿|青旅/.test(name) ? item.category === 'hotel' : /(?:火车站|机场)$/.test(name) ? item.category === 'transport' : item.category === 'sight' || item.category === 'meal';
+    const applicable = /酒店|宾馆|民宿|青旅/.test(name) ? item.category === 'hotel' : /(?:火车站|机场)$/.test(name) ? item.category === 'transport' : item.category === 'sight' || (item.category === 'meal' && !/博物[馆院]|美术馆|纪念馆|公园|寺|景区|遗址|故居/.test(name));
     return applicable && !/不去|取消游览|放弃游览|仅预约|购票准备/.test(item.title) && (normalized(`${item.title} ${item.location}`).includes(normalized(name)) || visitName(name).length >= 2 && (visitName(item.location) === visitName(name) || visitName(item.title) === visitName(name)) || scenicName(name).length>=4 && scenicName(item.location).includes(scenicName(name)));
   })));
 }
@@ -118,4 +140,46 @@ export function duplicateSightVisits(plan: Pick<TravelPlan, 'days'>) {
     label: entry.label,
     dates: [...entry.dates].sort(),
   }));
+}
+
+export function jointChecks(plan:TravelPlan,draft:TripDraft) {
+  const checks:Check[]=[];
+  if(plan.days.length<2) return checks;
+  const must=requiredPlaces(draft);
+  for (const day of plan.days) {
+    const arrival=day.items.find(i=>i.category==='hotel' && minutes(i.start)>=1320);
+    const segment=plan.stay.segments?.find(s=>s.checkIn===day.date);
+    if(arrival && (segment || day===plan.days[0]) && !/退房|离店/.test(arrival.title)) {
+      const transfer=day.items[day.items.indexOf(arrival)-1];
+      const transit=transfer?.category==='transport' && /地铁|公交|末班/.test(transfer.title+transfer.transport);
+      checks.push({severity:'warning',code:'late_stay_arrival',scope:day.date,
+        message:day.date+' 预计 '+arrival.start+' 才能到店，请确认晚到保留和前台服务时间。'+
+          (transit?'核对末班车和换乘，若赶不上请另计打车费用。':'')});
+    }
+    const visits=day.items.filter(i=>i.category==='sight');
+    // A continuous midday run needs a real break, even if every attraction fits.
+    if(visits.length>=3 && minutes(visits[0].start)<=660 && minutes(visits[visits.length-1].end)>=930) {
+      let cursor=690;
+      const occupied=day.items.filter(i=>i.category!=='meal' && i.category!=='rest')
+        .map(i=>[Math.max(690,minutes(i.start)),Math.min(900,minutes(i.end))])
+        .filter(([start,end])=>start<end).sort((a,b)=>a[0]-b[0]);
+      let longest=0;
+      for(const [start,end] of occupied) {
+        longest=Math.max(longest,start-cursor);
+        cursor=Math.max(cursor,end);
+      }
+      const early=day.items.find(i=>i.category==='meal' && /午餐|午饭/.test(i.title) && minutes(i.end)<=690);
+      if(early && Math.max(longest,900-cursor)<30) checks.push({severity:'warning',code:'day_break_missing',scope:day.date,
+        message:day.date+' 午餐排在 '+early.start+'，其后到下午三点没有半小时休息。请调整午餐与转场顺序，或安排午间休息。'});
+      else if(Math.max(longest,900-cursor)<30) checks.push({severity:'warning',code:'day_break_missing',scope:day.date,
+        message:day.date+' 午间连续游览和转场，11:30–15:00 没有连续 30 分钟休息。请安排午餐，优先前移或后移顺路景点，不压缩实际通勤。'});
+    }
+    const count=must.length-missingRequiredPlaces({days:[{...day,items:visits}]},draft).length;
+    if(count>=4 && minutes(visits[visits.length-1].end)-minutes(visits[0].start)>=540 &&
+      plan.days.some(d=>d!==day && !d.items.some(i=>i.category==='sight'))){
+      checks.push({severity:'warning',code:'day_visit_pressure',scope:day.date,
+        message:day.date+' 集中了 '+count+' 个必去点，首末景点跨度至少 9 小时。请结合住宿和车站位置，核对能否将顺路且开放的地点移到其他日期，保留正餐与休息。'});
+    }
+  }
+  return checks;
 }

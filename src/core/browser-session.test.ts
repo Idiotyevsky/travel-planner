@@ -8,6 +8,12 @@ const run = (name: string, html: string, url = 'https://hotels.ctrip.com/hotels/
   Object.defineProperty(document, 'readyState', { value: 'complete' });
   const address = new URL(url);
   const script = readFileSync(new URL(`../../src-tauri/src/browser/${name}.js`, import.meta.url), 'utf8');
+  if (name === 'assistant-snapshot') {
+    const reader = readFileSync(new URL('../../src-tauri/src/browser/snapshot.js', import.meta.url), 'utf8');
+    const run = new Function('document','location','window',
+      `const readHotel = () => {const collectPageImages = () => []; return ${reader};}; return ${script}`);
+    return run(document, address, { getComputedStyle: () => ({opacity: '1'}) });
+  }
   const images = name === 'snapshot' ? readFileSync(new URL('../../src-tauri/src/browser/images.js', import.meta.url), 'utf8').replace('export function', 'function') : '';
   return new Function('document', 'location', 'URL', 'atob', `${images}; return ${script}`)(document, address, URL, atob);
 };
@@ -91,4 +97,20 @@ describe('携程本机登录会话', () => {
     expect(run('ctrip-status', '<div data-ubt-key="PC_head_logout_click" title="退出登录"></div>').status).toBe('signed_in');
     expect(run('ctrip-status', '<header><button>我的订单</button></header>').status).toBe('unknown');
   });
+});
+
+it('助手快照直接返回对象，只采用实际显示的入住条件', () => {
+  const missing = run('assistant-snapshot','<main>酒店详情</main>');
+  expect(missing).toMatchObject({readyState:'complete',hotelSelection:{}});
+  expect(missing.hotelSelection.checkIn).toBeUndefined();
+  const page = run('assistant-snapshot','<input name="checkin" value="2026-11-07"><input name="checkout" value="2026-11-10"><button>1间, 2成人, 0儿童</button><main>豪华大床房</main>');
+  expect(page.hotelSelection).toMatchObject({checkIn:'2026-11-07',checkOut:'2026-11-10',adults:2,rooms:1});
+  expect(page.text).toContain('豪华大床房');
+});
+
+it('reads meal and refund labels on icons without copying unrelated labels', () => {
+  const page = run('snapshot','<main><div aria-label="无早餐, More info"><span aria-hidden="true">图标</span></div><div aria-label="入住当天08:00前可免费取消"><span aria-hidden="true">图标</span></div><span aria-label="私人标签"></span></main>');
+  expect(page.content).toContain('无早餐');
+  expect(page.content).toContain('入住当天08:00前可免费取消');
+  expect(page.content).not.toContain('私人标签');
 });

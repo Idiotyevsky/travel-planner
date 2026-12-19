@@ -2,7 +2,7 @@ import PriceBasisDetails from './PriceBasisDetails';
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, ArrowUpRight, Check } from 'lucide-react';
 import type { BookingPayment, SavedTrip } from '../core/types';
-import { bookingRows, type BookingRow } from '../core/booking-workbench';
+import { bookingRows, walkInOnly, type BookingRow } from '../core/booking-workbench';
 import { bookingCostProjection } from '../core/booking-ledger';
 import { bookingLedgerForecasts, bookingPaymentKey, netBookingPayment, type BookingLedgerEdit } from '../core/booking-payments';
 import { safeUrl } from '../core/validation';
@@ -26,7 +26,7 @@ export default function BookingWorkbench({ trips, currentId, onToggle, onEditLed
   const [chosenId, setChosenId] = useState(currentId || ''), [status, setStatus] = useState('pending'), [category, setCategory] = useState('all'), [page, setPage] = useState(0), [detailKey, setDetailKey] = useState<string>(), [saving, setSaving] = useState<string>();
   const trip = trips.find(t => t.id === chosenId) || trips.find(t => t.id === currentId) || trips[0];
   if (!trip) return <section className="empty-state"><h1>还没有预订</h1><button className="primary" onClick={onNew}>开始规划</button></section>;
-  const rows = bookingRows(trip), pending = rows.filter(r => !r.booked).length;
+  const rows = bookingRows(trip).filter(row => row.booked || !row.booking || !walkInOnly(row.booking)), pending = rows.filter(r => !r.booked).length;
   const filtered = rows.filter(r => (status === 'all' || (status === 'booked' ? r.booked : !r.booked)) && (category === 'all' || r.category === category));
   const pages = Math.max(1, Math.ceil(filtered.length / 10)), currentPage = Math.min(page, pages - 1), visible = filtered.slice(currentPage * 10, currentPage * 10 + 10);
   const detail = rows.find(row => row.key === detailKey);

@@ -33,6 +33,45 @@ export function nightCoverage(plan: TravelPlan, draft: TripDraft): NightCoverage
   });
 }
 
+// Only fill an explicitly dated hotel stay. A missing quote is separate from
+// the sleeping arrangement. Never override transport or self-arranged nights.
+export function reconcileStayNights(plan: TravelPlan, draft: TripDraft) {
+  if (!plan.nightAssignments || selfArranged(draft)) return;
+  const transport = new Set(overnightTransportNights(plan));
+  if (!plan.stay.segments?.length) {
+    // An overview can omit the segment after a hotel is selected. Require
+    // independent nightly links, one selected room and the entire date range.
+    const hotels=plan.bookings.filter(b=>b.category==='hotel' && b.options.some(o=>o.selected));
+    const hotel=hotels[0];
+    const nights=plan.days.slice(0,-1);
+    if (hotels.length!==1 || hotel.options.filter(o=>o.selected).length!==1 ||
+      !hotel.city || draft.waypoints?.length || !sameStayCity(hotel.city,draft.destination) ||
+      !nights.length || plan.stay.nights!==nights.length || transport.size ||
+      plan.days[0].date!==draft.startDate || plan.days.at(-1)?.date!==draft.endDate ||
+      plan.nightAssignments.some(n=>n.kind!=='unresolved' || (n.city && !sameStayCity(n.city,hotel.city!))) ||
+      nights.some((day,i)=>overnightTransport(plan,day,plan.days[i+1]) ||
+        !day.items.some(item=>item.category==='hotel' && item.bookingId===hotel.id &&
+          item.start>='17:00' && !/退房|行李|寄存/.test(item.title)))) return;
+    plan.stay.segments=[{city:hotel.city,checkIn:draft.startDate,checkOut:draft.endDate,
+      bookingId:hotel.id,optionIndex:hotel.options.findIndex(o=>o.selected)}];
+  }
+  for (const [index, day] of plan.days.slice(0, -1).entries()) {
+    const date = day.date;
+    const entries = plan.nightAssignments.filter(n => n.date === date);
+    const night = entries[0];
+    if (entries.length > 1 || transport.has(date) || overnightTransport(plan, day, plan.days[index + 1]) || (night && night.kind !== 'unresolved')) continue;
+    const segments = plan.stay.segments.filter(s => validStayDates(s.checkIn, s.checkOut) && s.checkIn <= date && date < s.checkOut);
+    if (segments.length !== 1) continue;
+    const segment = segments[0];
+    if (!segment.city || (night?.city && !sameStayCity(night.city, segment.city))) continue;
+    const bookingId = segmentChoice(plan, segment)?.booking.id;
+    const patch = { date, city: segment.city, kind: 'hotel' as const, bookingId,
+      note: bookingId ? '按已选住宿安排' : '已安排住宿日期，具体酒店与价格待确认' };
+    if (night) Object.assign(night, patch);
+    else plan.nightAssignments.push(patch);
+  }
+}
+
 export function checkNightCoverage(plan: TravelPlan, draft: TripDraft): Check[] {
   const checks: Check[] = [], coverage = nightCoverage(plan, draft);
   const validDates = new Set(coverage.map(night => night.date)), ids = new Set<string>();

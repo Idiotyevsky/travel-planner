@@ -226,8 +226,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .release-app .studio-preview-row { position: static; width: 100%; color: var(--text); padding: 16px 0; border-bottom: 1px solid var(--line); }
 .release-app .studio-preview-row small { color: var(--muted); }
 .planner-confirm { padding: clamp(18px, 3vw, 29px); }
-.planner-confirm > div { display: grid; grid-template-columns: minmax(92px, .33fr) minmax(0, 1fr) auto; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--line); }
-.planner-confirm > div > span { font-weight: 650; }
+.planner-confirm > .trip-summary-row { display: grid; grid-template-columns: minmax(92px, .33fr) minmax(0, 1fr) auto; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.planner-confirm > .trip-summary-row > span { font-weight: 650; }
 .planner-confirm > .compact-notice { margin: 16px 0 0; }
 .planner-controls { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 26px; }
 
@@ -421,8 +421,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   .release-task-list > li { flex-direction: column; align-items: flex-start; gap: 8px; }
   .planner-steps { gap: 8px; }
   .planner-steps button { gap: 5px; font-size: 13px; }
-  .planner-confirm > div { grid-template-columns: 1fr; gap: 4px; }
-  .planner-confirm > div > button { justify-self: start; }
+  .planner-confirm > .trip-summary-row { grid-template-columns: 1fr; gap: 4px; }
+  .planner-confirm > .trip-summary-row > button { justify-self: start; }
 }
 @media (prefers-reduced-motion: reduce) {
   .release-app *, .travel-startup *, .travel-startup-mark::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

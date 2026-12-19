@@ -99,8 +99,10 @@ export default function RouteSchematic({
       const color = MODE_COLOR[leg.mode] || '#1F6091';
       const dashed = isScheduledTransport(leg.mode) || leg.mode === 'walking' || !leg.record || leg.record.status === 'error';
       const aiPill = guide.legs[index]?.pill?.trim();
-      const pill = aiPill || compactLegPill(leg);
-      const showPill = Boolean(pill) && dist >= 100 && !(pill.includes('待查') && nodes.length >= 5);
+      const fullPill = aiPill || compactLegPill(leg);
+      const maxChars = Math.max(3, Math.min(12, Math.floor((dist - 72) / 12.5)));
+      const pill = fullPill.length > maxChars ? fullPill.slice(0, maxChars - 1) + '…' : fullPill;
+      const showPill = Boolean(pill) && dist >= 110 && !(pill.includes('待查') && nodes.length >= 5);
       return {
         leg,
         index,
@@ -112,7 +114,7 @@ export default function RouteSchematic({
         color,
         dashed,
         pill,
-        showPill,
+        showPill, fullPill,
       };
     }).filter((item): item is NonNullable<typeof item> => item !== null);
   }, [legs, nodes, guide.legs]);
@@ -145,7 +147,7 @@ export default function RouteSchematic({
 
         {arcs.map(arc => {
           const highlighted = selected && (arc.fromNode.key === selected || arc.toNode.key === selected);
-          const pillWidth = Math.min(184, Math.max(60, arc.pill.length * 10.5 + 24));
+          const pillWidth = Math.max(60, arc.pill.length * 12.5 + 22);
           const strokeColor = highlighted ? '#C96A44' : arc.color;
           return (
             <g key={arc.leg.id}>
@@ -169,9 +171,9 @@ export default function RouteSchematic({
                 <g transform={`translate(${arc.mx.toFixed(1)}, ${arc.my.toFixed(1)})`}>
                   <rect
                     x={-pillWidth / 2}
-                    y="-12"
+                    y="-13"
                     width={pillWidth}
-                    height="24"
+                    height="26"
                     rx="12"
                     fill="#FFFFFF"
                     stroke={highlighted ? '#C96A44' : '#DFD7CB'}
@@ -179,14 +181,14 @@ export default function RouteSchematic({
                   />
                   <text
                     x="0"
-                    y="3.8"
+                    y="4.3"
                     textAnchor="middle"
                     fontFamily="var(--font-ui)"
-                    fontSize="11"
+                    fontSize="12.5"
                     fontWeight="500"
                     fill={highlighted ? '#C96A44' : '#1F6091'}
                   >
-                    {arc.pill}
+                    <title>{arc.fullPill}</title>{arc.pill}
                   </text>
                 </g>
               )}
@@ -197,7 +199,7 @@ export default function RouteSchematic({
         {nodes.map(node => {
           const isSelected = selected === node.key;
           const isStayOrHub = node.category === 'hotel' || node.category === 'transport';
-          const labelY = node.labelSide === 'top' ? node.y - 26 : node.y + 36;
+          const labelY = node.labelSide === 'top' ? node.y - 26 : node.y + 38;
           const stopGuide = stopGuideMap.get(node.order);
           const displayLabel = stopGuide?.label || node.shortName;
           return (
@@ -221,7 +223,7 @@ export default function RouteSchematic({
                 y={node.y + 4.5}
                 textAnchor="middle"
                 fontFamily="var(--font-num)"
-                fontSize="12.5"
+                fontSize="14"
                 fontWeight="600"
                 fill={isSelected ? '#FFFFFF' : isStayOrHub ? '#1F6091' : '#FFFFFF'}
               >
@@ -232,7 +234,7 @@ export default function RouteSchematic({
                 y={labelY}
                 textAnchor="middle"
                 fontFamily="var(--font-display)"
-                fontSize="13.5"
+                fontSize="15.5"
                 fontWeight="500"
                 letterSpacing="0.03em"
                 fill={isSelected ? '#C96A44' : '#1F2D3A'}

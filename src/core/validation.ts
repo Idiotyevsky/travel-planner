@@ -3,7 +3,9 @@ import { missingPlanDays } from './planning-context';
 import { budgetKnownAmount, draftSchema, planSchema, type Check, type Source, type TravelPlan, type TripDraft } from './types';
 import { jsonrepair } from 'jsonrepair';
 import { unconfirmedRoute } from './trip-route';
-import { missingRequiredPlaces, overnightTransportNights } from './plan-consistency';
+import { railScheduleChecks } from './fare-research';
+import { admissionChecks } from './admission';
+import { jointChecks, missingRequiredPlaces, overnightTransportNights } from './plan-consistency';
 import { dateNumber, validStayDates, nightsBetween } from './dates';
 import { lodgingOptionTotal, segmentChoice } from './lodging';
 import { checkNightCoverage } from './night-coverage';
@@ -46,6 +48,9 @@ export function draftErrors(draft: TripDraft): string[] {
 export function checkPlan(plan: TravelPlan, draft: TripDraft, budget: BudgetOverview = budgetOverview(plan, draft), sources?: readonly Source[], now = Date.now()): Check[] {
   const checks: Check[] = fixedEventChecks(plan,draft);
   checks.push(...mealDietChecks(plan, draft, sources, now));
+  checks.push(...jointChecks(plan,draft));
+  checks.push(...railScheduleChecks(plan,draft,sources || [],now));
+  checks.push(...admissionChecks(plan,sources || [],now));
   checks.push(...editedVenueHoursChecks(plan.days, sources, now));
   checks.push(...ticketAdmissionChecks({ plan, draft, sources: sources || [] }, now));
   const unfinished = missingPlanDays(plan,draft);
@@ -53,7 +58,10 @@ export function checkPlan(plan: TravelPlan, draft: TripDraft, budget: BudgetOver
   checks.push(...checkNightCoverage(plan, draft));
   const pendingRoute = unconfirmedRoute(plan, draft);
   const missing = missingRequiredPlaces(plan, draft);
-  if (missing.length) checks.push({ severity: 'error', message: `必去地点尚未落实到每日游览安排：${missing.join('、')}。标题、预订清单或资料中提到不算已经安排。` });
+  for (const name of missing) checks.push({
+    severity: 'error', code: 'missing_required_place', scope: name,
+    message: `必去地点尚未落实：${name}。可调整游览顺序或减少可选景点。`,
+  });
   if (pendingRoute.length) checks.push({ severity: 'warning', message: `尚未能从每日安排确认完整途经顺序，以下地点需要核对：${pendingRoute.join(' → ')}。方案已保留，可继续调整。` });
   const dates = tripDates(draft);
   if (JSON.stringify(plan.days.map(day => day.date)) !== JSON.stringify(dates)) checks.push({ severity: 'error', message: '行程日期没有完整覆盖旅行日期，或日期顺序不正确。' });
@@ -68,6 +76,23 @@ export function checkPlan(plan: TravelPlan, draft: TripDraft, budget: BudgetOver
       if (dayIndex === plan.days.length - 1 && end > timeMinutes(draft.endTime)) checks.push({ severity: 'error', message: '末日安排超过最晚到家时间。' });
     });
   });
+  const last = plan.days.at(-1)?.items.at(-1);
+  for (const booking of plan.bookings) {
+    if (booking.category!=='transport' || !draft.origin || draft.origin===draft.destination) continue;
+    const service=booking.options.find(o=>o.selected)?.transportService;
+    if (!service || service.arrival.date!==draft.endDate || !service.arrival.station.startsWith(draft.origin.replace(/市$/,''))) continue;
+    const rides=plan.days.at(-1)?.items || [];
+    if (!rides.some(item=>item.category==='transport' && item.start===service.departure.time && item.end===service.arrival.time &&
+        (item.title.includes(service.serviceId) || item.bookingId===booking.id)) && service.departure.date===draft.endDate) {
+      checks.push({severity:'warning',code:'return_connection_pending',scope:booking.id,
+        message:'末日未按已选返程安排 '+service.serviceId+' '+service.departure.station+' '+service.departure.time+' → '+service.arrival.station+' '+service.arrival.time+'，请补齐进站、乘车和到家接驳，核对游览时间。'});
+    }
+  }
+  if (last && ['rail', 'air', 'coach', 'ferry'].includes(last.transportMode ?? '') &&
+      timeMinutes(last.end) <= timeMinutes(draft.endTime) && !/到家|抵家|家门/.test(last.title)) {
+    checks.push({ severity: 'warning', code: 'return_connection_pending',
+      message: '返程只安排到车站、码头或机场。请补充回家接驳，再确认能否在 ' + draft.endTime + ' 前到家。' });
+  }
   const total = estimatedTotal(plan);
   if (budget.hard) checks.push(...hardBudgetChecks(budget));
   else if (total > totalBudget(draft)) checks.push({ severity: 'warning', message: `预计总费用 ¥${total.toFixed(0)}，比目标预算 ¥${totalBudget(draft).toFixed(0)} 高 ¥${(total - totalBudget(draft)).toFixed(0)}。方案已保留，可调整住宿、交通或游玩项目。` });

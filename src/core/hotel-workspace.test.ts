@@ -228,7 +228,7 @@ describe('hotel-workspace discovery & user selection', () => {
         url: 'https://wap.ctrip.com/html5/hotel/hoteldetail/133627912.html#1',
         state: 'discovered',
         kind: 'web',
-        queriedAt: '2026-12-14T17:00:00Z',
+        queriedAt: new Date().toISOString(),
         excerpt: '如家派柏·云酒店(泉州晋江国际机场五店市店) 4.2 免费取消 ¥87起',
       },
       {
@@ -237,7 +237,7 @@ describe('hotel-workspace discovery & user selection', () => {
         url: 'https://hotels.ctrip.com/hotels/6126837.html?checkin=2026-12-22&checkout=2026-12-24',
         state: 'read',
         kind: 'web',
-        queriedAt: '2026-12-14T17:00:00Z',
+        queriedAt: new Date().toISOString(),
         excerpt: '记忆客栈(西街店) 4.5 免费取消',
         content: ctripBody,
         hotelContext: {
@@ -258,6 +258,9 @@ describe('hotel-workspace discovery & user selection', () => {
     // Airport hotel ranks below West Street hotel even with a snippet price
     expect(list[1].name).toContain('机场');
     expect(list[1].nightlyPrice).toBe(87);
+    const read = trip.sources.find(s => s.id === 'S123')!;
+    read.queriedAt = new Date(Date.now() - 3 * 3600000).toISOString();
+    expect(discoverWorkspaceHotels(trip).find(h => h.ctripId === '6126837')?.priceType).not.toBe('page');
   });
 
   it('Stage-1 rankDiscoveredHotels prioritizes preferred area & budget fit over airport hotels', () => {
@@ -268,7 +271,7 @@ describe('hotel-workspace discovery & user selection', () => {
         url: 'https://wap.ctrip.com/html5/hotel/hoteldetail/133627912.html',
         state: 'discovered' as const,
         kind: 'web' as const,
-        queriedAt: '2026-12-14T17:00:00Z',
+        queriedAt: new Date().toISOString(),
         excerpt: '4.2 免费取消 ¥99起',
       },
       {
@@ -277,7 +280,7 @@ describe('hotel-workspace discovery & user selection', () => {
         url: 'https://m.ctrip.com/webapp/hotel/HotelDetail/999001.html',
         state: 'discovered' as const,
         kind: 'web' as const,
-        queriedAt: '2026-12-14T17:00:00Z',
+        queriedAt: new Date().toISOString(),
         excerpt: '4.7 免费取消 ¥1280起',
       },
       {
@@ -286,7 +289,7 @@ describe('hotel-workspace discovery & user selection', () => {
         url: 'https://m.ctrip.com/webapp/hotel/HotelDetail/6126837.html',
         state: 'discovered' as const,
         kind: 'web' as const,
-        queriedAt: '2026-12-14T17:00:00Z',
+        queriedAt: new Date().toISOString(),
         excerpt: '4.6 免费取消 含早餐 ¥180起',
       },
     ];
@@ -332,12 +335,13 @@ describe('hotel-workspace discovery & user selection', () => {
 
     expect(JSON.stringify(updated.plan.days)).toBe(daysBefore);
     expect(JSON.stringify(updated.plan.bookings.filter(b => b.category !== 'hotel'))).toBe(nonHotelBefore);
-    const list = discoverWorkspaceHotels(updated);
+    const list = discoverWorkspaceHotels(parseSavedTrip(JSON.parse(JSON.stringify(updated))));
     const added = list.find(h => h.ctripId === '1301342');
     expect(added).toBeDefined();
     expect(added?.nightlyPrice).toBe(98);
-    expect(added?.priceType).toBe('page');
-    expect(added?.priceSourceLabel).toBe('携程实价');
+    // The page quotes one adult, the active trip has two.
+    expect(added?.priceType).toBe('estimate');
+    expect(added?.priceSourceLabel).toBe('页面参考');
     expect(added?.budgetFit).toBe('fit');
   });
 
@@ -441,5 +445,24 @@ describe('hotel-workspace discovery & user selection', () => {
 
     expect(updated.sources).toHaveLength(2);
     expect(new Set(updated.sources.map(s => s.id)).size).toBe(2);
+  });
+});
+
+describe('携程报价口径', () => {
+  const stay = {nights: 4, rooms: 1};
+  it('全程总价只折算一次，多房需明确间数', () => {
+    const text = '豪华大床房\n四晚合计 ¥1,280\n预订';
+    expect(parseReadCtripRoomPrice(text, stay)?.price).toBe(320);
+    expect(parseReadCtripRoomPrice(text)).toBeNull();
+    expect(parseReadCtripRoomPrice(text, {nights:2,rooms:1})).toBeNull();
+    expect(parseReadCtripRoomPrice(text, {nights:4,rooms:2})).toBeNull();
+    expect(parseReadCtripRoomPrice(text.replace('四晚','2间4晚'), {nights:4,rooms:2})?.price).toBe(160);
+  });
+  it('售罄、库存不足和起售价不参与最低房价', () => {
+    for (const reason of ['已订完','已售罄','仅剩1间','满房','不可预订']) {
+      const body = '豪华大床房\n¥168\n' + reason + '\n花园双床房\n¥388\n预订';
+      expect(parseAllReadCtripRooms(body, {nights:1,rooms:2}).map(r=>r.price)).toEqual([388]);
+    }
+    expect(parseReadCtripRoomPrice('豪华大床房\n¥168起')).toBeNull();
   });
 });

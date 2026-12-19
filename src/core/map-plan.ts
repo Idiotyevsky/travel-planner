@@ -186,14 +186,18 @@ export async function prepareTripMap(trip: SavedTrip, settings: Settings, signal
     }
     next = refreshed ? reviewFirstPlanSchedule(next, Date.now()).trip : review.trip;
   }
+  next.mapPreparation = mapSummary(next,options,warnings);
+  next = revalidateTrip(next);
+  await onUpdate?.(next);
+  return next;
+}
+
+export function mapSummary(next: SavedTrip, options?: {compareInitialChoices?:boolean;refreshTiming?:boolean}, warnings:string[]=[]): NonNullable<SavedTrip['mapPreparation']> {
   const missingPlaces = mapPlaceNames(next).filter(name => !resolvePlace(name, next.sources, next.placeLookups));
   const now = Date.now();
   const missingRoutes = plannedDirections(next, options?.compareInitialChoices).filter(query => {
     const saved = savedDirection(next.directions, query);
     return options?.refreshTiming ? !directionTimingReady(saved, now) : saved?.status !== 'ready';
   }).length;
-  next.mapPreparation = { preparedAt: new Date().toISOString(), status: missingPlaces.length || missingRoutes ? 'partial' : 'ready', missingPlaces, missingRoutes, message: warnings[0] || (missingPlaces.length || missingRoutes ? '部分地图资料尚未取得，已保存现有结果；打开地图不会重新调查。' : '地点与路线已随方案保存，打开地图直接展示。') };
-  next = revalidateTrip(next);
-  await onUpdate?.(next);
-  return next;
+  return { preparedAt: new Date().toISOString(), status: missingPlaces.length || missingRoutes ? 'partial' : 'ready', missingPlaces, missingRoutes, message: warnings[0] || (missingPlaces.length || missingRoutes ? '部分地图资料尚未取得，已保存现有结果；打开地图不会重新调查。' : '地点与路线已随方案保存，打开地图直接展示。') };
 }

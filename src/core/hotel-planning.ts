@@ -9,9 +9,40 @@ import { hotelDecisionTrip, hotelDecisionInputKey } from './hotel-facts';
 import { hotelCandidates, hotelPropertyName } from './hotels';
 import { hotelOperatingNotice } from './hotel-operation';
 import { applyHotelPriceUpdate, retainAdoptedHotelPrices, withholdDisputedHotelPrices } from './hotel-quotes';
-import { stayScopeContains, staySegmentKey, markHotelPriceAdopted, normalizeSegmentSelections } from './lodging';
+import { validStayDates } from './dates';
+import { sameStayCity, stayScopeContains, staySegmentKey, markHotelPriceAdopted, normalizeSegmentSelections } from './lodging';
 import { resultWork } from './planning-tasks';
 import { completeHotelCandidatePool } from './hotel-candidate-pool';
+
+// Run only before a new overview is priced. An existing reservation or an
+// explicit change of property must never be rewritten as a continuous stay.
+export function combineContinuousStay(plan: Overview, draft: TripDraft) {
+  const parts = plan.stay.segments;
+  if (!parts || parts.length < 2 || plan.hotelDecision || plan.hotelDecisions?.length) return false;
+  const request = [draft.hotel, draft.description, draft.notes].join('\n');
+  if (/已订|已预订|已定住宿|自理|分开住|分段住|分别住|换(?:一家|个)?(?:住处|酒店|民宿|宾馆|住宿|片区)|搬酒店|不同(?:酒店|民宿|住宿)|前.{0,5}晚住|第.{1,4}晚住/.test(request)) return false;
+  const ordered = [...parts].sort((a,b) => a.checkIn.localeCompare(b.checkIn));
+  const first = ordered[0], last = ordered[ordered.length - 1];
+  if (!first.city || first.checkIn < draft.startDate || last.checkOut > draft.endDate ||
+      ordered.some((s,i) => !validStayDates(s.checkIn,s.checkOut) || !sameStayCity(s.city,first.city)
+        || (i > 0 && ordered[i-1].checkOut !== s.checkIn))) return false;
+  const nights = plan.nightAssignments || [];
+  if (nights.some(n => n.date >= first.checkIn && n.date < last.checkOut &&
+      (n.kind !== 'hotel' || (n.city && !sameStayCity(n.city,first.city))))) return false;
+
+  const sameChoice = first.bookingId && ordered.every(s => s.bookingId === first.bookingId &&
+    s.optionIndex === first.optionIndex && !s.selectionPending);
+  const joined = sameChoice ? {...first,checkOut:last.checkOut} :
+    {city:first.city,checkIn:first.checkIn,checkOut:last.checkOut,selectionPending:true as const};
+  plan.stay.segments = [joined];
+  for (const night of nights) {
+    if (night.kind !== 'hotel' || night.date < first.checkIn || night.date >= last.checkOut) continue;
+    if (sameChoice) night.bookingId = first.bookingId;
+    else delete night.bookingId;
+  }
+  normalizeSegmentSelections(plan);
+  return true;
+}
 
 /** Divide the currently available review work fairly; unused calls flow to later stays. */
 export function hotelReviewKeepModels(remaining: number, coreCalls: number, pendingStays: number): number {

@@ -1,6 +1,6 @@
 import { usableDay } from './planning-context';
 import { z } from 'zod';
-import { adjustmentRecordSchema, bookingPaymentSchema, dayRouteGuideSchema, requiredTripSchemaVersion, tripSchemaVersion, hotelPageContextSchema, localChangeSchema, directionSchema, draftSchema, pageImageSchema, placeSchema, placeLookupSchema, planSchema, researchEventSchema, type SavedTrip } from './types';
+import { diningSchema, adjustmentRecordSchema, bookingPaymentSchema, dayRouteGuideSchema, requiredTripSchemaVersion, tripSchemaVersion, hotelPageContextSchema, localChangeSchema, directionSchema, draftSchema, pageImageSchema, placeSchema, placeLookupSchema, planSchema, researchEventSchema, type SavedTrip } from './types';
 import { checkPlan, safeUrl } from './validation';
 import { observedImages, verifyMediaReferences } from './media';
 import { apiRunSchema } from './api-usage';
@@ -18,6 +18,7 @@ export const savedTripSchema = z.object({
   // Several bounded sub-agents share one trip; their combined event count can exceed 100.
   // Validate each event without rejecting an otherwise valid saved result or dropping evidence.
   research: z.array(researchEventSchema).optional(), rawResponse: z.string().max(1000000).optional(), status: z.enum(['complete', 'needs_review', 'research_only']).optional(),
+  planReview: z.object({fingerprint:z.string().max(100),changes:z.array(z.string().max(180)).max(100),suggestions:z.array(z.string().max(180)).max(4).optional(),proposals:z.array(z.object({issue:z.string().max(500),text:z.string().max(150)})).max(4).optional()}).optional(),
   routeNeedsReview: z.boolean().optional(),
   bookingPayments: z.array(bookingPaymentSchema).max(200).refine(records => new Set(records.map(record => record.key)).size === records.length).optional(),
   lastAdjustment: adjustmentRecordSchema.optional(),
@@ -25,6 +26,7 @@ export const savedTripSchema = z.object({
   mediaLookups: z.record(z.object({ checkedAt: z.string().datetime(), message: z.string() })).optional(),
   placeLookups: z.record(placeLookupSchema).optional(),
   directions: z.record(directionSchema).optional(),
+  dining: z.record(diningSchema).optional(),
   routeGuides: z.record(dayRouteGuideSchema).optional(),
   mapPreparation: z.object({ preparedAt: z.string().datetime(), status: z.enum(['ready', 'partial']), missingPlaces: z.array(z.string()).max(1000), missingRoutes: z.number().int().nonnegative(), message: z.string() }).optional(),
   hotelMapPreparation: z.object({ preparedAt: z.string().datetime(), missingPlaces: z.array(z.string()).max(1000), message: z.string() }).optional(),

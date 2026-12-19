@@ -1,3 +1,4 @@
+import {researchContext} from './trip-research';
 import { preferenceContext } from './travel-preferences';
 import type { AgentEvent, AgentMessage as PiAgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
 import { Type } from 'typebox';
@@ -392,7 +393,7 @@ ${editorialVoicePrompt}
 
   // Seed compact trip context + recent conversation history into Pi Agent transcript
   const seededMessages: PiAgentMessage[] = [
-    { role: 'user', content: `${preferenceContext(trip.draft,"advisor")}\n当前行程上下文：\n${JSON.stringify(compactContext)}`, timestamp: Date.now() - 1000 },
+    { role: 'user', content: `${preferenceContext(trip.draft,"advisor")}${researchContext(trip.draft,"advisor")}\n当前行程上下文：\n${JSON.stringify(compactContext)}`, timestamp: Date.now() - 1000 },
     ...history.slice(-6).map((msg, idx): PiAgentMessage => {
       const content = msg.editSummary ? `${msg.content}\n（已执行修改：${msg.editSummary}）` : msg.content;
       if (msg.role === 'user') {

@@ -1,0 +1,326 @@
+/* ==========================================================================
+   MealChoices — Warm Sunlit Ivory Editorial Restaurant Cards
+   ========================================================================== */
+
+.meal-picks {
+  margin: 4px 0 14px 44px;
+  font-family: var(--font-display);
+  color: #514a42;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.meal-picks button {
+  font-family: var(--font-display);
+  cursor: pointer;
+}
+
+.meal-picks button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.meal-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid #e6dacb;
+  background: #faf6ef;
+  color: #a15235;
+  font-size: 13px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.meal-head:hover {
+  border-color: #c8795d;
+  background: #fcf3ec;
+}
+
+.meal-head[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+
+.meal-error {
+  margin: 6px 0 0;
+  color: #b44232;
+  font-size: 12.5px;
+}
+
+.meal-menu {
+  margin-top: 10px;
+  padding: 14px 16px;
+  background: #fdfbf7;
+  border: 1px solid #e8dfd3;
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(81, 74, 66, 0.05);
+}
+
+.meal-menu-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #efe7dc;
+}
+
+.meal-caption {
+  font-size: 12.5px;
+  color: #8a7f74;
+}
+
+.meal-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  color: #7c7166;
+  font-size: 12.5px;
+}
+
+.meal-refresh:hover {
+  color: #c8795d;
+}
+
+.meal-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.meal-place {
+  padding: 13px 0;
+  border-bottom: 1px solid #f0e8dd;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meal-place:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.meal-place-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.meal-place-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.meal-place-title strong {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 600;
+  color: #2f2a24;
+}
+
+.meal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.meal-badge.is-pick {
+  background: #fcf1ea;
+  border: 1px solid #e7c2b0;
+  color: #a65235;
+}
+
+.meal-badge.is-selected {
+  background: #eef4f0;
+  border: 1px solid #c9dcd0;
+  color: #4d705c;
+}
+
+.meal-price {
+  font-family: var(--font-num);
+  font-size: 15px;
+  font-weight: 600;
+  color: #a65235;
+  flex-shrink: 0;
+}
+
+.meal-price small {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #8a7f74;
+}
+
+.meal-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+  color: #7c7166;
+}
+
+.meal-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #b46a34;
+  font-weight: 500;
+}
+
+.meal-reason {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: #3f3831;
+  line-height: 1.55;
+}
+
+.meal-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.meal-dish-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #f5eee4;
+  color: #5b5046;
+  font-size: 12px;
+}
+
+.meal-highlight-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #f1f6f3;
+  color: #4e6c5b;
+  font-size: 12px;
+}
+
+.meal-place .dp-deal {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: #faf3e8;
+  border: 1px solid #ebd9c3;
+  font-size: 12.5px;
+  color: #7b4a2b;
+  flex-wrap: wrap;
+}
+
+.meal-place .dp-deal strong {
+  font-weight: 600;
+}
+
+.meal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 4px;
+}
+
+.meal-choose-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid #d9a78f;
+  background: #fcf1ea;
+  color: #9e4b2e;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.meal-choose-btn:hover:not(:disabled) {
+  background: #c8795d;
+  border-color: #c8795d;
+  color: #ffffff;
+}
+
+.meal-choose-btn.is-chosen {
+  background: #eef4f0;
+  border-color: #c7d9ce;
+  color: #4b6d59;
+}
+
+.meal-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+  color: #6b767c;
+  font-size: 12.5px;
+}
+
+.meal-link-btn:hover {
+  color: #1f6091;
+}
+
+.dianping-lookup {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.dianping-lookup button.secondary {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.dianping-lookup small:not(:empty) {
+  flex-basis: 100%;
+  color: #7c7166;
+  font-size: 12px;
+}
+
+.ctrip-settings details {
+  margin-top: 14px;
+}
+
+.ctrip-settings summary {
+  cursor: pointer;
+  color: #476869;
+  font-size: 14px;
+}
+
+.ctrip-settings .dp-auto {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 14px;
+  font-size: 14px;
+  color: #455d61;
+}
+
+.ctrip-settings .dp-auto input {
+  width: 16px;
+  height: 16px;
+  accent-color: #789888;
+}
+
+@media (max-width: 600px) {
+  .meal-picks {
+    margin-left: 16px;
+  }
+}

@@ -5,6 +5,10 @@ use std::{fs, future::{poll_fn, Future}, io::{BufRead, Write}, pin::pin, sync::M
 use tauri::{Manager, State, WebviewWindow};
 mod research;
 mod ctrip;
+mod assistant_browser;
+mod dianping;
+mod xiaohongshu;
+mod research_dock;
 mod media;
 mod evidence_archive;
 mod image_archive;
@@ -513,7 +517,7 @@ fn check_dispatch(state: &AppState, lease: Option<&desktop_planning::Lease>) -> 
 }
 
 async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: String, payload: Value, lease: Option<&desktop_planning::Lease>) -> Result<Value, String> {
-    if operation == "read_page" { return research::read_page(&app, payload["url"].as_str().ok_or("请提供网页地址")?, payload.get("hotelQuery")).await; }
+    if operation == "read_page" { return research::read_for_run(&app, lease.map(|l| l.run_id.as_str()), payload["url"].as_str().ok_or("请提供网页地址")?, payload.get("hotelQuery")).await; }
     if operation == "load_image" { return media::load_image(state, &payload).await; }
     if operation == "map_tile" { return media::map_tile(&app, &state.client, &payload).await; }
     if operation == "search" {
@@ -526,6 +530,7 @@ async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: Str
             get_secret("search_bocha")?,
             get_secret("search_tavily")?,
             deepseek_key,
+            lease.map(|l| l.run_id.as_str()),
             &payload,
         ).await;
     }
@@ -616,7 +621,9 @@ async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: Str
     } else {
         let key = get_secret("amap")?.ok_or("请先配置高德 Web 服务 Key")?;
         let (path, fields): (&str, Vec<(&str, &str)>) = match operation.as_str() {
-            "amap_poi" => ("v3/place/text", vec![("keywords", ""), ("city", ""), ("citylimit", if payload["city"] == "全国" { "false" } else { "true" }), ("offset", "5"), ("extensions", if payload["extensions"] == "all" { "all" } else { "base" })]),
+            "amap_poi" => ("v3/place/text", vec![("keywords", ""), ("city", ""), ("citylimit", if payload["city"] == "全国" { "false" } else { "true" }), ("extensions", if payload["extensions"] == "all" { "all" } else { "base" })]),
+            "amap_nearby" if payload["extensions"] == "all" =>
+                ("v3/place/around", vec![("location", ""), ("keywords", ""), ("radius", "1500"), ("sortrule", "weight"), ("offset", "25"), ("extensions", "all")]),
             "amap_nearby" => ("v3/place/around", vec![("location", ""), ("keywords", ""), ("radius", "1000"), ("sortrule", "distance"), ("offset", "5"), ("extensions", "base")]),
             "amap_geocode" => ("v3/geocode/geo", vec![("address", ""), ("city", "")]),
             "amap_weather" => ("v3/weather/weatherInfo", vec![("city", ""), ("extensions", "all")]),
@@ -638,6 +645,13 @@ async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: Str
             }
             let value = if fixed.is_empty() { payload[name].as_str().filter(|value| !value.is_empty() && value.len() <= 300).ok_or("查询参数无效")? } else { fixed };
             params.push((name.into(), value.into()));
+        }
+        if operation == "amap_poi" {
+            let offset = payload["offset"].as_u64().map(|n| n.clamp(1, 25)).unwrap_or(5);
+            params.push(("offset".into(), offset.to_string()));
+            if let Some(types) = payload["types"].as_str().filter(|s| !s.is_empty() && s.len() <= 60 && s.chars().all(|c| c.is_ascii_digit() || c == '|')) {
+                params.push(("types".into(), types.into()));
+            }
         }
         state.client.get(format!("https://restapi.amap.com/{path}")).query(&params)
     };
@@ -701,6 +715,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            app.manage(research_dock::Dock::default());
             if let Some(path) = public_page_qa::config()? {
                 public_page_qa::start(app.handle(), path);
                 return Ok(());
@@ -719,6 +734,9 @@ pub fn run() {
             app.manage(AppState { database: Mutex::new(database), client, image_directory, amap_requests: tokio::sync::Mutex::new(AmapPacer { last: None, interval: Duration::from_millis(350) }) });
             app.manage(research::ResearchBrowser::new(qa_directory.as_ref().map(|path| path.join("webview"))));
             app.manage(ctrip::CtripSession(tokio::sync::Mutex::new(()), tokio::sync::Mutex::new(())));
+            app.manage(assistant_browser::AssistantBrowserState::new());
+            app.manage(dianping::Dianping(tokio::sync::Mutex::new(())));
+            app.manage(xiaohongshu::Xiaohongshu(tokio::sync::Mutex::new(())));
             let profile = qa_directory.as_ref().map(|path| path.join("webview"));
             app.manage(desktop_planning::WindowProfile(profile));
             if let Some(path) = qa_directory.as_deref() { background_qa::install(app.handle(), path)?; }
@@ -733,6 +751,10 @@ pub fn run() {
                         let result = match input["command"].as_str().unwrap_or("") {
                             "get_settings" => get_settings(handle.clone(), handle.state::<AppState>()),
                             "load_api_runs" => load_api_runs(handle.state::<AppState>()).map(|runs| json!(runs)),
+                            #[cfg(debug_assertions)]
+                            "probe_xhs_read" => tauri::async_runtime::block_on(xiaohongshu::xiaohongshu_page(handle.clone(), "read".into(), input["keyword"].as_str().map(str::to_owned), Some(5), None)),
+                            "probe_xhs" => tauri::async_runtime::block_on(xiaohongshu::xiaohongshu_page(handle.clone(), "discover".into(), input["keyword"].as_str().map(str::to_owned), Some(8), None)),
+                            "probe_dianping" => tauri::async_runtime::block_on(dianping::dianping_page(handle.clone(), "plan".into(), input["city"].as_str().map(str::to_owned), input["name"].as_str().map(str::to_owned), input["runId"].as_str().map(str::to_owned))),
                             "probe_map" => tauri::async_runtime::block_on(map_probe::check(handle.clone(), input["payload"].clone())),
                             "get_ctrip_session" => tauri::async_runtime::block_on(ctrip::get_ctrip_session(handle.clone(), input["check"].as_bool().unwrap_or(false))),
                             "api_request" => tauri::async_runtime::block_on(perform_request(handle.clone(), &handle.state::<AppState>(), input["operation"].as_str().unwrap_or("").into(), input["payload"].clone(), None)),
@@ -747,7 +769,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_map_config, load_trips, load_trip, load_trip_catalog, load_raw_trip_record, reveal_trip_upgrade_backup, list_trip_versions, load_trip_version, load_cached_reference_image, create_trip_project, save_trip_project_draft, confirm_trip_project, load_trip_project, list_trip_projects, load_trip_spec_version, list_trip_spec_versions, delete_trip_project, save_trip, apply_trip_object_change, commit_scoped_trip_change, delete_trip, save_api_run, load_api_runs, save_planning_run, load_planning_runs, load_planning_run_summaries, load_planning_run, load_planning_provider_receipts, has_planning_commit_receipt, list_planning_events, api_request, export_file, ctrip::open_ctrip_login, ctrip::open_ctrip_hotel, ctrip::get_ctrip_session, desktop_planning::enqueue_planning_job, desktop_planning::claim_planning_job, desktop_planning::renew_planning_job, desktop_planning::finish_planning_job, desktop_planning::stop_planning_job, desktop_planning::list_planning_jobs, desktop_planning::publish_planning_progress, desktop_planning::report_worker_error])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_map_config, load_trips, load_trip, load_trip_catalog, load_raw_trip_record, reveal_trip_upgrade_backup, list_trip_versions, load_trip_version, load_cached_reference_image, create_trip_project, save_trip_project_draft, confirm_trip_project, load_trip_project, list_trip_projects, load_trip_spec_version, list_trip_spec_versions, delete_trip_project, save_trip, apply_trip_object_change, commit_scoped_trip_change, delete_trip, save_api_run, load_api_runs, save_planning_run, load_planning_runs, load_planning_run_summaries, load_planning_run, load_planning_provider_receipts, has_planning_commit_receipt, list_planning_events, api_request, export_file, dianping::dianping_page, xiaohongshu::xiaohongshu_page, ctrip::open_ctrip_login, ctrip::open_ctrip_hotel, ctrip::get_ctrip_session, research_dock::research_dock, assistant_browser::assistant_browser_open, assistant_browser::assistant_browser_snapshot, assistant_browser::assistant_browser_click, assistant_browser::assistant_browser_type, assistant_browser::assistant_browser_scroll, assistant_browser::assistant_browser_screenshot, assistant_browser::assistant_browser_set_mode, desktop_planning::enqueue_planning_job, desktop_planning::claim_planning_job, desktop_planning::renew_planning_job, desktop_planning::finish_planning_job, desktop_planning::stop_planning_job, desktop_planning::list_planning_jobs, desktop_planning::publish_planning_progress, desktop_planning::report_worker_error])
         .build(tauri::generate_context!())
         .expect("无法启动拾途旅行助手")
         .run(|_, event| {

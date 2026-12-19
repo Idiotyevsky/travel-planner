@@ -1,3 +1,5 @@
+import {communityAffinity} from './trip-research';
+import { transportPage } from './fare-research';
 import { z } from 'zod';
 import { request } from '../platform/bridge';
 import type { Progress, ResearchEvent, Settings, Source } from './types';
@@ -13,7 +15,7 @@ import { factValidity, sourceTopic } from './evidence-freshness';
 import { serializedToolResult, toolFailure } from './tool-result';
 import { interruptedTool, type ToolExecution } from './tool-execution';
 import { hotelResearchCoverage } from './hotel-research';
-import { hotelSelectionMatches } from './travel-party';
+import { hotelSelectionMatches, observedStayDates } from './travel-party';
 
 export type HotelRecallContext = {
   city?: string;
@@ -24,6 +26,7 @@ export type HotelRecallContext = {
   preferredArea?: string;
   mustVisit?: string;
   nightlyBudget?: number;
+  community?: import('./types').TripDraft['travelResearch'];
   hotelPreference?: string;
 };
 
@@ -81,7 +84,7 @@ export function rankDiscoveredHotels(sources: Source[], ctx?: HotelRecallContext
   const score = (source: Source): number => {
     const title = source.title || '';
     const text = `${title} ${source.excerpt || ''}`;
-    let pts = 0;
+    let pts = communityAffinity(ctx.community||[],title.split(/[-_|｜（(]/)[0]);
 
     // 1. Area & landmark affinity
     if (areaTokens.some(t => text.includes(t))) pts += 55;
@@ -305,12 +308,13 @@ export class ResearchSession {
       const readPayload = effectiveHotelQuery ? { url, hotelQuery: effectiveHotelQuery } : { url };
       const page = z.object({ title: z.string().default(''), url: z.string().optional(), content: z.string(), engine: z.string().default('网页正文读取'), blocked: z.boolean().default(false), notice: z.string().optional(), links: z.array(z.object({ text: z.string(), url: z.string() })).default([]), images: z.unknown().optional(), hotelSelection: hotelPageContextSchema.shape.observed.optional() }).parse(await this.query('read_page', readPayload, !!args.fresh || !!args.hotelQuery, tool));
       const query = effectiveHotelQuery ? hotelQuerySchema.parse(effectiveHotelQuery) : undefined;
-      const observed = page.hotelSelection || {};
+      const observed = observedStayDates(page.hotelSelection || {});
       const hotelContext = query ? { requested: query, observed, matched: hotelSelectionMatches(query, observed) } : undefined;
       const finalUrl = safeUrl(page.url || url) || url;
       page.blocked ||= page.content.length < 2200 && /登录|登入|login|sign in/i.test(page.title);
+      if (!page.blocked) page.content = transportPage(finalUrl, page.content);
       const original = known;
-      const topic = original ? this.topics.get(original.id) || sourceTopic(original) : 'general';
+      const topic = original ? this.topics.get(original.id) || sourceTopic(original) : sourceTopic({title:page.title,url:finalUrl} as Source);
       const relevant = page.content.split(/\n+/).map(line => line.trim()).filter(line => line.length > 12 && /预约|门票|票价|退票|退房|取消|房型|酒店|入住|[¥￥]|booking|cancel|room|price/i.test(line));
       const images = page.blocked ? [] : observedImages(page.images);
       const sourceUrl = page.blocked && ctripPropertyId(url) ? url : finalUrl;

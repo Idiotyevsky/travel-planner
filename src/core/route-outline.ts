@@ -42,8 +42,12 @@ export function outlineRouteStops(trip: SavedTrip, raw: RouteStop[], dayIndex = 
   const hotel = dayHotel ? hotelMapName(trip, dayHotel) : undefined;
   const fixed = confirmedActivities(trip.draft).filter(event => event.date === day?.date);
   const isFixedStop = (stop: RouteStop) => fixed.some(event => event.location && stop.items.some(item => item.start === event.startTime && item.end === event.endTime && matchesConfirmedActivity(event, item, day?.city)));
+  const mealStop = (item: Activity) => {
+    const choice = trip.dining?.[day?.date + '@' + item.start + '-' + item.end];
+    return item.category === 'meal' && !!choice?.selectedId && choice.location === item.location || isDestinationMeal(trip, item);
+  };
   const anchors = [...new Set([
-    ...raw.filter(stop => stop.items.some(item => item.category === 'hotel' || item.category === 'sight' || isDestinationMeal(trip, item))).map(stop => attractionName(trip, stop)),
+    ...raw.filter(stop => stop.items.some(item => item.category === 'hotel' || item.category === 'sight' || mealStop(item))).map(stop => attractionName(trip, stop)),
     ...raw.filter(isFixedStop).map(stop => stop.name),
     ...raw.filter(stop => !generic(stop.name) && /游客.*中心|停车场|索道站/.test(stop.name)).map(stop => stop.name),
     ...(hotel ? [hotel] : []),
@@ -62,7 +66,7 @@ export function outlineRouteStops(trip: SavedTrip, raw: RouteStop[], dayIndex = 
     const name = canonical(stop), anchor = anchors.includes(name);
     const keep = isFixedStop(stop) || stop.items.some(item => {
       if (name === hotel && (index === 0 || index === raw.length - 1)) return true;
-      if (item.category === 'meal') return isDestinationMeal(trip, item);
+      if (item.category === 'meal') return mealStop(item);
       if (item.category === 'rest') return name === hotel && /回酒店|返回酒店|酒店休息|午休|午睡|入住|寄存|退房/.test(`${item.title} ${item.description}`) || /游客.*中心|停车场|索道站/.test(name) && raw.some(candidate => canonical(candidate) === name && candidate.items.some(activity => activity.category === 'transport')) || explicitlyRequested(trip, stop.name);
       if (item.category === 'hotel' || item.category === 'sight') return !generic(name);
       if (generic(name)) return false;

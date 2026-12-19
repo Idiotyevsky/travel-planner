@@ -137,13 +137,38 @@ fn validate_id(id: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+fn valid_research(draft: &Value) -> bool {
+    let text = |v: &Value, key: &str, max: usize| {
+        v[key].as_str().is_some_and(|s| s.encode_utf16().count() <= max)
+    };
+    let spots = draft.get("spotResearch").is_none_or(|v| v.as_array().is_some_and(|a| {
+        a.len() <= 32 && a.iter().all(|r| {
+            r.as_object().is_some_and(|o| o.len() == 5) &&
+            text(r,"city",80) && text(r,"name",80) && text(r,"duration",40) &&
+            text(r,"advice",180) && r["sourceCount"].as_u64().is_some()
+        })
+    }));
+    spots && draft.get("travelResearch").is_none_or(|v| v.as_array().is_some_and(|a| {
+        a.len() <= 60 && a.iter().all(|r| {
+            r.as_object().is_some_and(|o| o.len() == 7) &&
+            text(r,"city",80) && r["city"] != "" && text(r,"place",80) &&
+            text(r,"excerpt",160) && r["excerpt"] != "" &&
+            matches!(r["topic"].as_str(), Some("route"|"stay"|"food"|"ticket"|"alternative")) &&
+            matches!(r["kind"].as_str(), Some("正文"|"评论")) &&
+            matches!(r["stance"].as_str(), Some("推荐"|"提醒"|"劝退"|"中性")) &&
+            r["url"].as_str().and_then(|url| url.strip_prefix("https://www.xiaohongshu.com/explore/"))
+                .is_some_and(|id| (12..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        })
+    }))
+}
+
 fn serialize_draft(draft: &Value) -> Result<String, Failure> {
     let mut draft = draft.as_object().cloned().ok_or_else(|| Failure::invalid("需求草稿格式无效。"))?;
     let strings = [("origin",100),("destination",160),("diet",1000),("mustVisit",1000),("notes",3000),("description",5000),
         ("startDate",MAX_DRAFT_BYTES),("endDate",MAX_DRAFT_BYTES),("startTime",MAX_DRAFT_BYTES),("endTime",MAX_DRAFT_BYTES),
         ("companions",MAX_DRAFT_BYTES),("transport",MAX_DRAFT_BYTES),("hotel",MAX_DRAFT_BYTES)];
     let keys = ["waypoints","budget","budgetType","budgetHardLimit","includeTransport","travelers","childAges","roomCount","roomAssignments","hotelBudgetStrict",
-        "hotelNightlyBudget","pace","interests","fixedCommitments","dietRestrictions","mobility"];
+        "hotelNightlyBudget","pace","interests","fixedCommitments","dietRestrictions","mobility","preferences","spotResearch","travelResearch"];
     draft.retain(|key, _| strings.iter().any(|(name, _)| key == name) || keys.contains(&key.as_str()));
     // The form and draft schema default this field even when it is missing from older plans.
     draft.entry("waypoints").or_insert_with(|| json!([]));
@@ -170,7 +195,20 @@ fn serialize_draft(draft: &Value) -> Result<String, Failure> {
         _ => false,
     })));
     let split_ok = draft.get("roomAssignments").is_none_or(crate::hotel_party::valid_editable_assignments);
-    if !text_ok || !numbers_ok || !controls_ok || !diet_ok || !mobility_ok || !split_ok || !normalize_commitments(&mut draft) {
+    let preferences_ok = draft.get("preferences").is_none_or(|value| value.as_array().is_some_and(|items| items.len() <= 31 && items.iter().all(|item| {
+        item.as_object().is_some_and(|fields| {
+            fields.get("text").and_then(Value::as_str).is_some_and(|t| t.encode_utf16().count() <= 90)
+                && fields.get("category").and_then(Value::as_str).is_some_and(|c| c.encode_utf16().count() <= 30)
+                && fields.iter().all(|(k, v)| match k.as_str() {
+                    "text" | "category" => true,
+                    "key" | "applied" | "before" => v.is_string(),
+                    "tier" => matches!(v.as_str(), Some("hard" | "preference")),
+                    "field" => matches!(v.as_str(), Some("origin" | "startTime" | "pace" | "transport" | "diet" | "hotel")),
+                    _ => false,
+                })
+        })
+    })));
+    if !text_ok || !numbers_ok || !controls_ok || !diet_ok || !mobility_ok || !split_ok || !preferences_ok || !valid_research(&draft) || !normalize_commitments(&mut draft) {
         return Err(Failure::invalid("需求草稿格式无效，请核对文字、人数和金额。"));
     }
     draft.sort_all_objects();
@@ -725,5 +763,59 @@ mod tests {
         assert_eq!(load_spec(&db, "legacy", 1).unwrap().unwrap().draft, saved);
         assert_run_spec(&db, "legacy", &json!({"previous":{"id":"legacy"},"draft":saved}), true).unwrap();
         assert_eq!(crate::trip_versions::load(&db, "legacy", 0).unwrap(), Some(plan));
+    }
+
+    #[test]
+    fn research_survives_reopening_and_confirmation() {
+        let mut db = database();
+        let mut input = draft("泉州");
+        let created = create(&mut db, "study", &input).unwrap();
+        input["spotResearch"] = json!([{"city":"泉州","name":"开元寺","duration":"2小时","advice":"清晨游览","sourceCount":2}]);
+        input["travelResearch"] = json!([{"city":"泉州","place":"开元寺","topic":"route","kind":"评论","stance":"提醒","excerpt":"开元寺早上人少","url":"https://www.xiaohongshu.com/explore/001234567890"}]);
+        let saved = save_draft(&mut db, "study", created.revision, &input).unwrap();
+        let loaded = load(&db, "study").unwrap().unwrap();
+        assert_eq!(loaded.draft, saved.draft);
+        let confirmed = confirm(&mut db, "study", loaded.revision).unwrap();
+        let spec = load_spec(&db,"study",confirmed.confirmed_spec_version.unwrap()).unwrap().unwrap();
+        for key in ["spotResearch","travelResearch"] {
+            assert_eq!(spec.draft[key], input[key]);
+            assert_eq!(confirmed.draft[key], input[key]);
+        }
+        let mut invalid = input.clone();
+        invalid["travelResearch"][0]["url"] = json!("https://www.xiaohongshu.com/explore/001234567890?xsec_token=private");
+        assert!(serialize_draft(&invalid).is_err());
+        input["spotResearch"][0]["advice"] = json!("长".repeat(181));
+        assert!(serialize_draft(&input).is_err());
+    }
+
+    #[test]
+    fn draft_preserves_travel_preferences_across_create_save_and_confirm() {
+        let mut db = database();
+        let mut input = draft("泉州");
+        input["preferences"] = json!([
+            {
+                "key": "pace.density",
+                "text": "喜欢慢节奏",
+                "category": "pace",
+                "tier": "preference",
+                "field": "pace",
+                "applied": "relaxed",
+                "before": "balanced"
+            },
+            {
+                "text": "住宿需要安静",
+                "category": "stay",
+                "tier": "hard"
+            }
+        ]);
+        let created = create(&mut db, "pref-trip", &input).unwrap();
+        assert_eq!(created.draft["preferences"], input["preferences"]);
+        input["destination"] = json!("厦门");
+        let updated = save_draft(&mut db, "pref-trip", created.revision, &input).unwrap();
+        assert_eq!(updated.draft["preferences"], input["preferences"]);
+        let confirmed = confirm(&mut db, "pref-trip", updated.revision).unwrap();
+        assert_eq!(confirmed.confirmed_spec_version, Some(1));
+        assert!(!confirmed.has_draft_changes);
+        assert_eq!(confirmed.draft["preferences"], input["preferences"]);
     }
 }

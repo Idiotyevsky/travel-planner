@@ -40,7 +40,8 @@ export function hotelRoomPassages(content: string, label: string, includePolicie
     // The same generic name is often a substring of 高级大床房/商务大床房.
     if (/(?:高级|商务|豪华|舒适|优享|特价|景观|行政|家庭|精选|阳光)$/.test(text.slice(Math.max(0, at - 8), at))) continue;
     const tail = text.slice(at + name.length, at + name.length + 700);
-    const next = tail.search(/(?:大床房|双床房|标准间|家庭房|套房|床位)/);
+    // Whitespace removal joins “1张1.8米大床” and “房间详情”.
+    const next = tail.search(/(?:大床房(?!间详情)|双床房(?!间详情)|标准间|家庭房|套房|床位)/);
     let body = tail.slice(0, next < 0 ? 700 : next);
     // Stop before another row, reviews, breakfast charges or common hotel policies.
     const boundary = body.search(/真实住客点评|酒店政策|酒店简介|附近的酒店|展示额外|展示其余/);

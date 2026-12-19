@@ -82,3 +82,15 @@ it('网页研究不能耗尽主要地图的预留额度，仍遵守同一次操�
   await expect(session.request('amap_route_detail', { index: 11 }, signal, { essential: true })).rejects.toThrow('30');
   expect(request).toHaveBeenCalledTimes(30);
 });
+
+it('市区的古寺不能被自动匹配到同名县城寺庙，明确县名和手选仍优先',()=>{
+  const city={...poi('urban','泉州大开元寺'),city:'泉州市',district:'鲤城区'};
+  const county={...poi('other','永春开元寺'),city:'泉州市',district:'永春县'};
+  const candidates=[county,city];
+  expect(matchPlace('泉州开元寺',candidates,'sight')).toBe(city);
+  expect(matchPlace('开元寺',[county],'sight')).toBeUndefined();
+  expect(matchPlace('永春开元寺',candidates,'sight')).toBe(county);
+  const lookup={checkedAt:new Date().toISOString(),selection:'automatic' as const,candidates,selectedId:county.id,decision:{kind:'exact' as const,reason:'唯一匹配',evidenceUrls:[]}};
+  expect(resolvePlace('泉州开元寺',[],{泉州开元寺:lookup},'sight','泉州')).toBe(city);
+  expect(resolvePlace('泉州开元寺',[],{泉州开元寺:{...lookup,selection:'manual'}},'sight','泉州')).toBe(county);
+});

@@ -38,7 +38,7 @@ export function mealDietInstruction(draft: DietDraft) {
   return `必须满足的饮食条件 ${JSON.stringify(requirements)}。不要安排明确含禁忌食材的菜品，也不要把普通餐厅或菜单文字当作过敏安全保证。缺少证据时保留用餐时段或区域，明确配料或过敏原接触条件待核对。`;
 }
 
-function termsFor(restriction: Restriction) {
+export function termsFor(restriction: Restriction) {
   if (restriction.kind === 'vegetarian') return animalIngredients;
   if (restriction.kind === 'vegan') return nonVegan;
   return aliasGroups.find(group => group.includes(restriction.label)) || [restriction.label];

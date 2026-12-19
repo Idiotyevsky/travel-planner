@@ -46,6 +46,18 @@ export const draftSchema = z.object({
   interests: z.array(z.string()).max(20), transport: z.string(), hotel: z.string(),
   diet: z.string().max(1000), dietRestrictions: dietRestrictionsSchema.optional(), mustVisit: z.string().max(1000), notes: z.string().max(3000),
   description: z.string().max(5000),
+  // Optional, bounded, derived guidance. Never append third-party text to the user's notes.
+  travelResearch: z.array(z.object({
+    city:z.string().min(1).max(80), place:z.string().max(80),
+    topic:z.enum(['route','stay','food','ticket','alternative']),
+    kind:z.enum(['正文','评论']), stance:z.enum(['推荐','提醒','劝退','中性']),
+    excerpt:z.string().min(1).max(160),
+    url:z.string().regex(/^https:\/\/www\.xiaohongshu\.com\/explore\/[a-zA-Z0-9]{12,40}$/),
+  })).max(60).optional(),
+  spotResearch: z.array(z.object({
+    city:z.string().max(80),name:z.string().max(80),duration:z.string().max(40),
+    advice:z.string().max(180),sourceCount:z.number().int().nonnegative(),
+  })).max(32).optional(),
   fixedCommitments: z.array(fixedCommitmentSchema).max(30).optional(),
   mobility: mobilitySchema.optional(),
 });
@@ -86,6 +98,36 @@ export const pageImageSchema = z.object({ id: z.string().max(30), url: z.string(
 export type PageImage = z.infer<typeof pageImageSchema>;
 export const placeSchema = z.object({ id: z.string(), name: z.string(), longitude: z.number().min(-180).max(180), latitude: z.number().min(-85).max(85), address: z.string().default(''), provider: z.literal('amap'), coordinateSystem: z.literal('gcj02'), precision: z.enum(['poi', 'city']).optional(), city: z.string().optional(), district: z.string().optional(), type: z.string().optional(), adcode: z.string().optional() });
 export type Place = z.infer<typeof placeSchema>;
+export const mealDealSchema = z.object({
+  title:z.string().min(2).max(100), price:z.number().positive().max(99999),
+});
+export const dianpingEvidenceSchema = z.object({
+  status:z.enum(['matched','listed']), label:z.string().max(120),
+  shopPath:z.string().regex(/^\/shop\/[a-z0-9]+\/?$/i).optional(),
+  reviews:z.number().int().positive().nullable().optional(),
+  rating:z.number().min(1).max(5).nullable().optional(),
+  price:z.number().positive().max(99999).nullable().optional(),
+  hours:z.string().max(100).optional(), dishes:z.array(z.string().max(30)).max(5).optional(),
+  highlights:z.array(z.string().max(40)).max(4).optional(),
+  deals:z.array(mealDealSchema).max(6).optional(),
+});
+export type DianpingEvidence = z.infer<typeof dianpingEvidenceSchema>;
+export const diningSchema = z.object({
+  checkedAt: z.string().datetime(), anchor: z.string().max(200), anchorPlace: placeSchema.optional(), location: z.string(), originalTitle: z.string().optional(),
+  automatic:z.boolean().optional(), reviewNote:z.string().max(160).optional(),
+  selectedId: z.string().optional(),
+  options: z.array(z.object({
+    place: placeSchema, meters: z.number().nonnegative(),
+    localFood:z.object({name:z.string().max(12),source:z.string().max(1500)}).optional(),
+    baseScore:z.number().finite().optional(), reason:z.string().max(240).optional(),
+    review:dianpingEvidenceSchema.extend({checkedAt:z.string().datetime()}).optional(),
+    deal:mealDealSchema.extend({perPerson:z.number().positive(),note:z.string().max(140)}).optional(),
+    dealNote:z.string().max(140).optional(), hours: z.string().max(300),
+    price: z.number().positive().nullable(), rating: z.number().min(0).max(5).nullable(),
+    tags: z.array(z.string().max(25)).max(4).optional(), hoursMatch: z.boolean(), cuisine: z.string().max(100),
+  })).min(1).max(3),
+});
+export type Dining = z.infer<typeof diningSchema>;
 export const placeLookupSchema = z.object({
   checkedAt: z.string().datetime(), candidates: z.array(placeSchema).max(10), selectedId: z.string().optional(),
   resolverVersion: z.number().optional(), selection: z.enum(['automatic', 'manual']).optional(),
@@ -231,7 +273,7 @@ const optionalBoundedString = (max: number) => z.preprocess(emptyToUndefined, z.
 const optionalNonNegInt = () => z.preprocess(emptyToUndefined, z.number().int().nonnegative().optional());
 const stringOrEmpty = () => z.preprocess(value => (value === null || value === undefined ? '' : value), z.string());
 const optionalTransportMode = () => z.preprocess(
-  value => (value === null || value === '' ? undefined : value),
+  value => (value === null || value === '' ? undefined : value === 'taxi' ? 'driving' : value),
   activityTransportModeSchema.optional(),
 );
 
@@ -367,12 +409,14 @@ export type SavedTrip = {
   createdAt: string; updatedAt: string; kind: 'demo' | 'ai'; bookedIds: string[]; packedItems?: string[];
   research?: ResearchEvent[]; rawResponse?: string; status?: 'complete' | 'needs_review' | 'research_only';
   bookingPayments?: BookingPayment[];
+  planReview?: { fingerprint:string; changes:string[]; suggestions?:string[]; proposals?:{issue:string;text:string}[] };
   routeNeedsReview?: boolean;
   lastAdjustment?: AdjustmentRecord;
   localChange?: z.infer<typeof localChangeSchema>;
   mediaLookups?: Record<string, { checkedAt: string; message: string }>;
   placeLookups?: Record<string, PlaceLookup>;
   directions?: Record<string, Direction>;
+  dining?: Record<string, Dining>;
   routeGuides?: Record<string, DayRouteGuide>;
   mapPreparation?: { preparedAt: string; status: 'ready' | 'partial'; missingPlaces: string[]; missingRoutes: number; message: string };
   hotelMapPreparation?: { preparedAt: string; missingPlaces: string[]; message: string };

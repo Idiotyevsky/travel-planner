@@ -1,3 +1,4 @@
+import { bookingOptionSchema } from './types';
 import { factValidity } from './evidence-freshness';
 import { ctripPropertyId, hotelPropertyKey, hotelPropertyName } from './hotels';
 import { hotelRoomPassages } from './hotel-room-evidence';
@@ -48,7 +49,52 @@ function hasIndependentHotelObservation(booking: Booking, option: Option, source
   return !!source && hotelPriceEvidence(booking, { ...option, evidence: observed.quote, priceBasis: observed.basis }, sources, source, observed.price) === observed.quote;
 }
 
-function checkOption(booking: Booking, option: Option, sources: Source[], locked: boolean, dated?: ReturnType<typeof applicableTicketFareEvidence>) {
+// Explicit, open-ended public admission policies only. A free booking
+// channel, a concession or a free extra does not waive the entrance fee.
+function freeAdmission(source: Source, name: string, startDate?: string) {
+  if (!startDate || !/^https:\/\/[\w.-]+\.gov\.cn\//i.test(source.url) ||
+      !/免费|免票/.test(name) || /索道|讲解|联票|套票|接驳|游船|观光车|演出|夜游/.test(name)) return;
+  for (const line of source.content?.split(/[。\n]/) || []) {
+    if (line.length>250 || /仅限|限时|期间|节假日|特定|部分|儿童|老人|学生|游客凭|居民|不再|取消免票|恢复收费|试行|截至|另收费|不含|除外|工作日|周末/.test(line)) continue;
+    const m=/自(20\d\d)年(\d{1,2})月(\d{1,2})日起[，,]?([\u4e00-\u9fff]{2,24}(?:景区|公园|博物馆|纪念馆|寺|园))(?:（含[^）]+）)?[，,]?(?:将|实行)?(?:免票开放|免费开放|免票政策)/.exec(line);
+    if (!m || !name.includes(m[4]) || !source.title.includes(m[4])) continue;
+    const date=m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+    if (date<=startDate && new Date(date).getTime()>0) return line.trim();
+  }
+}
+
+// Preserve a free but reservation-required visit when the model put it
+// only in the itinerary and the zero-cost ledger line.
+export function includeFreeReservations(plan: TravelPlan, sources: Source[], draft: TripDraft) {
+  for (const day of plan.days) for (const item of day.items) {
+    if (item.category!=='sight' || item.bookingId || plan.bookings.length>=30 || !item.location ||
+        !/(?:须|需|必须|需要|务必)(?:至少|提前|[一二三四五六七0-9]|天|实名|线上|分时)*预约/.test(item.description) ||
+        /无需预约|不需预约|不用预约|免预约/.test(item.description)) continue;
+    const venue = item.location.trim();
+    if (venue.length<3 || plan.bookings.some(b=>b.category==='ticket' && (b.title.includes(venue) || b.options.some(o=>o.name.includes(venue))))) continue;
+    const label = venue+'预约';
+    const lines = plan.budget.flatMap(row=>row.items||[]).filter(line=>line.label===label && !line.costId);
+    if (lines.length!==1 || lines[0].unitPrice!==0) continue;
+    const name = venue+'免费预约';
+    for (const source of sources) {
+      if (!item.sourceIds.includes(source.id) || source.kind!=='web' || source.state!=='read' || !factValidity(source,'price').fresh) continue;
+      const evidence=freeAdmission(source,name,draft.startDate);
+      if (!evidence?.includes('预约') || !evidence.includes(venue)) continue;
+      const id='admission-'+source.id;
+      if (plan.bookings.some(b=>b.id===id)) break;
+      const sourceIds=[source.id];
+      const option=bookingOptionSchema.parse({name,price:0,priceType:'page',priceBasis:'person',selected:true,
+        evidence,priceText:'免票',url:source.url,sourceIds,conditions:'需预约，具体时段以官方渠道为准'});
+      plan.bookings.push({id,title:label,category:'ticket',priority:'high',strategy:'免票，出发前请完成预约。',
+        when:day.date+' 入园，预约余量待核',channel:'官方公告',url:source.url,alternative:'',sourceIds,options:[option]});
+      item.bookingId=id;
+      item.optionIndex=0;
+      break;
+    }
+  }
+}
+
+function checkOption(booking: Booking, option: Option, sources: Source[], locked: boolean, dated?: ReturnType<typeof applicableTicketFareEvidence>, startDate?:string) {
   const alternatives = booking.options.map(item => item.name);
   const currencyIssue = bookingCurrencyIssue(option, sources, alternatives);
   if (currencyIssue) {
@@ -75,7 +121,7 @@ function checkOption(booking: Booking, option: Option, sources: Source[], locked
   const evidence = cited.filter(source => source.state === 'read' && source.content).flatMap(source => {
     const quote = booking.category === 'hotel' ? hotelPriceEvidence(booking, option, sources, source, amount)
       : booking.category === 'transport' && option.transportService ? exactTransportPriceEvidence(source, option, amount)
-      : findProductPriceEvidence(source.content!, option.name, amount, { alternatives });
+      : (booking.category==='ticket' && amount===0 ? freeAdmission(source,option.name,startDate) : undefined) || findProductPriceEvidence(source.content!, option.name, amount, { alternatives });
     return quote ? [{ quote, source }] : [];
   });
   const current = dated ? factValidity(dated.source, 'price').fresh ? dated : undefined : evidence.find(({ source }) => factValidity(source, 'price').fresh);
@@ -142,7 +188,7 @@ export function quarantineBookingPrices(plan: Pick<TravelPlan, 'bookings'> & Par
     const historical = !fareContext?.hold && adopted !== null && !option.priceIssue && concerns.some(concern =>
       concern.currency === (option.priceOrigin?.currency || 'CNY') && concern.entries.some(({ observation }) => observation.amount === adopted && option.sourceIds.includes(observation.source.id)));
     if (!historical || bookingCurrencyIssue(option, sources, booking.options.map(item => item.name))) checkOption(booking, option, sources, locked,
-      trip && !concerns.length ? applicableTicketFareEvidence(trip, booking, index) : undefined);
+      trip && !concerns.length ? applicableTicketFareEvidence(trip, booking, index) : undefined, fareContext?.draft.startDate);
     if (!locked && fareContext?.hold && concerns.length) {
       const dated = concerns.find(concern => concern.issue === 'other_date');
       const evidence = dated?.entries[0].observation.quote || option.evidence;

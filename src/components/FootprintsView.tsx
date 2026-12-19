@@ -605,7 +605,7 @@ function CityDetailDrawer({
                   ))}
                 </div>
               )}
-              <small className="fp-field-hint">下次规划重游时，城市点菜台会自动标出你去过的地点。</small>
+              <small className="fp-field-hint">下次挑景点时，会标出你去过的地方。</small>
             </div>
           </>
         )}

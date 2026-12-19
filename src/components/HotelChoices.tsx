@@ -32,6 +32,7 @@ import {
   type UserHotelSelectionInput,
   type WorkspaceHotelItem,
 } from '../core/hotel-workspace';
+import { hotelOccupancy } from '../core/travel-party';
 import { openCtripHotel } from '../platform/bridge';
 import DetailDrawer from './DetailDrawer';
 import { formatLocalDate, money } from './format';
@@ -141,7 +142,7 @@ export default function HotelChoices({
       if (item.nightlyPrice != null) return item;
       const ref = amapRefPrices[item.name];
       if (ref == null) return item;
-      const budgetFit = targetNightly && targetNightly > 0 ? (ref <= targetNightly * 1.15 ? 'fit' : 'over') : undefined;
+      const budgetFit = targetNightly && targetNightly > 0 ? (ref <= targetNightly ? 'fit' : 'over') : undefined;
       return {
         ...item,
         nightlyPrice: ref,
@@ -174,8 +175,8 @@ export default function HotelChoices({
     [detailHotelId, hotels],
   );
   const activeDossier = useMemo(
-    () => (activeDetailItem ? extractHotelDossier(trip, activeDetailItem) : null),
-    [trip, activeDetailItem],
+    () => (activeDetailItem ? extractHotelDossier(trip, activeDetailItem, activeKey) : null),
+    [trip, activeDetailItem, activeKey],
   );
 
   const runSingleHotelVerify = async (item: WorkspaceHotelItem) => {
@@ -188,7 +189,7 @@ export default function HotelChoices({
     try {
       await onVerifyHotel(item, activeKey, controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
         setVerifyError(error instanceof Error ? error.message : '实测该酒店详情失败，可直接点下方打开携程');
       }
     } finally {
@@ -220,7 +221,7 @@ export default function HotelChoices({
         if (!controller.signal.aborted) setSearchStatus(p.message);
       });
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
         onError(error instanceof Error ? error.message : '搜索酒店失败，请稍后重试');
       }
     } finally {
@@ -239,18 +240,24 @@ export default function HotelChoices({
   const [markBooked, setMarkBooked] = useState(false);
 
   const pricedHotels = useMemo(
-    () => hotels.filter(item => item.nightlyPrice != null || item.selected || item.booked),
+    () => hotels.filter(item => item.nightlyPrice != null && item.priceType === 'page'),
     [hotels],
   );
   const unpricedLeads = useMemo(
-    () => hotels.filter(item => item.nightlyPrice == null && !item.selected && !item.booked),
+    () => hotels.filter(item => item.nightlyPrice == null || item.priceType !== 'page'),
     [hotels],
   );
   const visibleHotels = expanded ? pricedHotels : pricedHotels.slice(0, 6);
   const canEdit = trip.kind !== 'demo' && Boolean(onSaveHotel || onSelect);
 
   const openExternalHotel = (url: string) => {
-    void openCtripHotel(url).catch(() => onError('无法打开携程页面，请检查默认浏览器。'));
+    const address = new URL(url);
+    if (address.hostname === 'hotels.ctrip.com') {
+      const party = hotelOccupancy(trip.draft);
+      address.searchParams.set('adult', String(party.adults));
+      address.searchParams.set('crn', String(party.rooms));
+    }
+    void openCtripHotel(address.toString()).catch(() => onError('无法打开携程页面，请检查默认浏览器。'));
   };
 
   const openManualForm = (prefill?: WorkspaceHotelItem) => {
@@ -465,7 +472,7 @@ export default function HotelChoices({
         <h3>
           {pricedHotels.length > 0
             ? `已核价精选酒店（${pricedHotels.length} 家）`
-            : '暂无已核价的具体酒店'}
+            : unpricedLeads.length ? '住宿候选 · 价格待核' : '寻找合适的住宿'}
         </h3>
         {trip.kind !== 'demo' && (onSearchHotels || onModify) && (
           <button
@@ -488,7 +495,7 @@ export default function HotelChoices({
             {searchingHotels
               ? '正在召回并核价…'
               : pricedHotels.length < 5
-                ? '再核查更多酒店实价'
+                ? '核对入住日期与房价'
                 : '重新搜并核价'}
           </button>
         )}
@@ -521,7 +528,7 @@ export default function HotelChoices({
                   <div className="med-hotel-tags">
                     {item.areaMatched && <span className="med-hotel-tag is-area">近推荐片区</span>}
                     {item.budgetFit === 'fit' && <span className="med-hotel-tag is-budget-fit">贴合预算</span>}
-                    {item.budgetFit === 'over' && <span className="med-hotel-tag is-budget-over">略超预算</span>}
+                    {item.budgetFit === 'over' && <span className="med-hotel-tag is-budget-over">每晚超预算 {money(Math.max(0, (item.nightlyPrice ?? 0) - (targetNightly ?? 0)))}</span>}
                     {item.rating && <span className="med-hotel-tag is-rating">{item.rating}</span>}
                     {item.yearTag && <span className="med-hotel-tag">{item.yearTag}</span>}
                     {item.freeCancel && <span className="med-hotel-tag">免费取消</span>}
@@ -531,6 +538,7 @@ export default function HotelChoices({
                     {item.nightlyPrice != null ? (
                       <>
                         {item.priceType === 'page' ? `${money(item.nightlyPrice)} / 晚` : `参考约 ${money(item.nightlyPrice)} / 晚`}
+                        {item.totalPrice != null && <small className="med-hotel-price-sub">{nights} 晚{rooms} 间约 {money(item.totalPrice)}</small>}
                         {item.priceSourceLabel && <small className="med-hotel-price-sub">{item.priceSourceLabel}</small>}
                       </>
                     ) : (
@@ -607,10 +615,10 @@ export default function HotelChoices({
             </button>
           )}
         </>
-      ) : (
+      ) : unpricedLeads.length ? null : (
         <div className="med-hotel-empty">
           <BedDouble size={26} aria-hidden />
-          <p>当前片区还没有完成实价核对的酒店。点击下方按钮，助手会按片区与预算批量核实 6 家携程目标日期实价后再呈现。</p>
+          <p>还没有找到合适的酒店。可按片区和预算查找，核对入住日期与房价。</p>
           {trip.kind !== 'demo' && onSearchHotels && (
             <button
               type="button"
@@ -626,9 +634,9 @@ export default function HotelChoices({
       )}
 
       {unpricedLeads.length > 0 && (
-        <details className="med-hotel-unpriced-fold">
+        <details className="med-hotel-unpriced-fold" open={pricedHotels.length === 0}>
           <summary>
-            其余 {unpricedLeads.length} 家备选酒店（尚未查价）
+            {unpricedLeads.length} 家候选 · 参考价不计作已核实房价
           </summary>
           <ul className="med-hotel-lead-list">
             {unpricedLeads.map(item => (
@@ -636,7 +644,7 @@ export default function HotelChoices({
                 <div className="med-hotel-lead-info">
                   <strong>{item.name}</strong>
                   <span>
-                    {[item.areaMatched ? '近推荐片区' : '', item.rating, item.yearTag, item.freeCancel ? '免费取消' : ''].filter(Boolean).join(' · ') || '携程线索'}
+                    {[item.nightlyPrice != null ? '参考约 ' + money(item.nightlyPrice) + ' / 晚' : '', item.areaMatched ? '近推荐片区' : '', item.rating, item.yearTag, item.freeCancel ? '免费取消' : ''].filter(Boolean).join(' · ') || '携程线索'}
                   </span>
                 </div>
                 <div className="med-hotel-lead-actions">
@@ -696,7 +704,7 @@ export default function HotelChoices({
                 {activeDossier.dateContext?.matched ? (
                   <span className="hotel-dossier-verified">
                     <ShieldCheck size={14} aria-hidden />
-                    {activeDossier.dateContext.checkIn.slice(5)} – {activeDossier.dateContext.checkOut.slice(5)} 携程实时价
+                    {activeDossier.dateContext.checkIn.slice(5)} – {activeDossier.dateContext.checkOut.slice(5)} 携程报价 · {new Date(activeDossier.dateContext.queriedAt).toLocaleTimeString('zh-CN', {hour:'2-digit', minute:'2-digit'})}
                   </span>
                 ) : activeDossier.hasReadDetail ? (
                   <span className="hotel-dossier-hint">
@@ -730,7 +738,7 @@ export default function HotelChoices({
             {/* 3. Bookable Rooms & Real Prices */}
             <section className="hotel-dossier-section">
               <h4 className="hotel-dossier-heading">
-                <BedDouble size={14} aria-hidden /> 可选房型与每晚价格
+                <BedDouble size={14} aria-hidden /> {activeDossier.dateContext?.matched ? '房型与每晚报价' : '房型与每晚参考价'}
               </h4>
               {activeDossier.rooms.length > 0 ? (
                 <ul className="hotel-room-list">
@@ -741,7 +749,7 @@ export default function HotelChoices({
                         {room.bedInfo && <span className="hotel-room-meta">{room.bedInfo}</span>}
                         <div className="hotel-room-badges">
                           {room.breakfast && <span>{room.breakfast}</span>}
-                          {room.freeCancel && <span>免费取消</span>}
+                          {room.cancellation ? <span>{room.cancellation}</span> : room.freeCancel && <span>免费取消</span>}
                           {room.stockHint && <em className="is-stock">{room.stockHint}</em>}
                         </div>
                       </div>
@@ -749,7 +757,7 @@ export default function HotelChoices({
                         <div className="hotel-room-price">
                           {room.originalPrice && <s>{money(room.originalPrice)}</s>}
                           <strong>{money(room.price)}</strong>
-                          <small>/晚</small>
+                          <small>/晚 · {nights} 晚{rooms} 间约 {money(room.price * nights * rooms)}</small>
                         </div>
                         {canEdit && (
                           <button

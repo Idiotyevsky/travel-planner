@@ -1,3 +1,5 @@
+import { XhsSettings } from './XhsSettings';
+import { DianpingSettings } from './Dianping';
 import { MemoryControl } from './TravelPreferences';
 import SectionMasthead from './SectionMasthead';
 import ModelPicker from './ModelPicker';
@@ -486,7 +488,7 @@ export default function SettingsView({ settings, onSaved, notify }: { settings: 
   return <div className="settings-page">
     <SectionMasthead title="设置"/>
     <div className="release-filters" role="group" aria-label="设置类别">
-      {([['model', '模型与搜索'], ['profile', '我的档案'], ['hotels', '住宿'], ['maps', '地图']] as const).map(([id, title]) =>
+      {([['model', '模型与搜索'], ['profile', '我的档案'], ['hotels', '平台连接'], ['maps', '地图']] as const).map(([id, title]) =>
         <button type="button" key={id} aria-pressed={group === id} onClick={() => setGroup(id)}>{title}</button>)}
     </div>
 
@@ -588,7 +590,7 @@ export default function SettingsView({ settings, onSaved, notify }: { settings: 
             <Sparkles size={18}/>
             <span>
               <strong>单独配置快捷模型</strong>
-              <small>用于旅行顾问、点菜台、心旅室与路线初稿；关闭则统一使用主模型</small>
+              <small>用于旅行顾问、景点推荐、心旅室与路线初稿；关闭则统一使用主模型</small>
             </span>
           </span>
           <button
@@ -773,7 +775,7 @@ export default function SettingsView({ settings, onSaved, notify }: { settings: 
 
       <div className="api-policy">
         <h3>规划深度</h3>
-        <p>查得越深，核对的酒店与路线越细，耗时和模型调用也会相应增加。</p>
+        <p>统一控制景点调研、规划与复核。节约模式在本机检查时间，常规和深入模式还可联网补查、试算调整。</p>
         <div className="api-policy-options" role="radiogroup" aria-label="规划深度">
           {(Object.keys(apiPolicies) as ApiPolicy[]).map(key => (
             <label key={key} className={apiPolicy === key ? 'selected' : ''}>
@@ -786,7 +788,7 @@ export default function SettingsView({ settings, onSaved, notify }: { settings: 
           ))}
         </div>
       </div>
-      <ApiUsageHistory/>
+      {import.meta.env.DEV && <ApiUsageHistory/>}
     </section>
 
     <section className="settings-card profile-settings" hidden={group !== 'profile'}>
@@ -941,6 +943,7 @@ export default function SettingsView({ settings, onSaved, notify }: { settings: 
       {ctripError && <p className="ctrip-session-error" role="alert">{ctripError}</p>}
     </section>
 
+    {group==='hotels' && <><DianpingSettings/><XhsSettings/></>}
     <section className="settings-card amap-settings" hidden={group !== 'maps'}>
       <div className="settings-section-title"><span><Map size={21}/></span><div><h2>高德地图 <small>可选</small></h2><p>用于地点定位、路线耗时、实景图与天气。</p></div></div>
       <div className="map-config-section"><div className="map-config-heading"><div><h3>地点与路线</h3><p>查询景点位置、步行/打车耗时与实景照片。</p></div><span className={`connection-badge ${settings.hasAmapKey && !clearAmapKey ? 'connected' : ''}`}>{settings.hasAmapKey && !clearAmapKey ? '已保存' : '未配置'}</span></div>

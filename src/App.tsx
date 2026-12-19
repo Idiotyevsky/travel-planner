@@ -5,8 +5,14 @@ import { runTravelAdvisorTurn, type AdvisorMessage, type AdvisorProgress, type A
 import { applyPreferences, preferenceHints, recordPreferenceUse, observeStay } from './core/travel-preferences';
 import { loadTravelerMemory } from './core/traveler-memory';
 import { canUseLlm } from './core/providers';
+import { localFoodResearch } from './core/local-food';
+import { findDining, selectDining, saveDiningOptions } from './core/dining';
+import { compareOneMeal } from './core/dining-agent';
+import { plannedDirections } from './core/map-plan';
+import { directionKey, fetchDirection } from './core/directions';
 import { tripBookletHtml, type BookletOptions } from './core/export-booklet';
 import AdvisorDrawer from './components/AdvisorDrawer';
+import AssistantBrowserBar from './components/AssistantBrowserBar';
 import CounselingRoom from './components/CounselingRoom';
 import FootprintsView from './components/FootprintsView';
 import { footprintStats, loadFootprints } from './core/travel-footprints';
@@ -634,6 +640,7 @@ export default function App() {
       }
     } else if (!resume && previous) binding = await specForSavedTrip(previous);
     const run = resume ? structuredClone(resume) : newPlanningRun(requirements, crypto.randomUUID(), previous, instruction, binding);
+    if (!resume && !previous) run.reviewV2={version:1,mode:settings.apiPolicy==='economy'?'local':'assisted',elapsed:0,expanded:0,decisions:[],attempts:[]};
     if (confirmed) run.adjustment = confirmed;
     if (confirmedBase) run.confirmedBase = confirmedBase;
     if (previous && run.confirmedBase) {
@@ -793,8 +800,8 @@ export default function App() {
     }
     notify(
       result.pricedCount > 0
-        ? `已召回 ${result.recalled} 家周边酒店，完成 ${result.verified} 家目标日期核价（${result.pricedCount} 家已更新实时房价）`
-        : `已召回 ${result.recalled} 家周边酒店，刷新 ${result.verified} 家携程详情`,
+        ? `已召回 ${result.recalled} 家周边酒店，读取 ${result.verified} 家详情（${result.pricedCount} 家报价符合入住条件）`
+        : `已召回 ${result.recalled} 家周边酒店，读取 ${result.verified} 家详情，尚无符合入住条件的报价`,
     );
   }
   async function verifyTripHotel(
@@ -1308,6 +1315,47 @@ export default function App() {
         onBookingSelection={edit => prepareLocalAdjustment(selected.id, edit)}
         onTransportEvidence={edit => refreshCandidateTransport(selected, edit)}
         onSelectHotel={(id, index, segmentKey) => chooseHotel(selected, id, index, segmentKey)}
+        onMeal={viewingExample ? undefined : async (date,index,signal,choice)=>{
+          if(!settings.hasAmapKey && !choice) throw Error('请在设置中配置高德地图服务。');
+          const session=startApiSession('places',choice?'核对用餐路线':'查询附近餐厅',selected.id);
+          try {
+            if(!choice) {
+              const research=localFoodResearch(selected.draft,settings,session,signal,()=>{});
+              const candidates=await findDining(selected,date,index,session,signal,[],research);
+              const found=await compareOneMeal(selected,date,index,candidates,signal,settings,session);
+              signal.throwIfAborted();
+              await changeTrip(selected,current=>saveDiningOptions(current,selected,date,index,found));
+              session.finish();
+              return;
+            }
+            let updated=false;
+            const saved=await changeTrip(selected,current=>{
+              if(current.updatedAt!==selected.updatedAt) throw Error('行程已更新，请重新选店。');
+              const result=selectDining(current,date,index,choice.data,choice.id);
+              updated=result.updated;
+              return result.trip;
+            });
+            // The choice is durable even if navigation cancels the optional route lookup.
+            const routes=plannedDirections(saved).filter(q=>q.from.id===choice.id || q.to.id===choice.id).slice(0,2);
+            const directions: NonNullable<SavedTrip['directions']>={};
+            try {
+              if(settings.hasAmapKey) for(const query of routes) {
+                signal.throwIfAborted();
+                const result=await fetchDirection(query,signal,session,'dining');
+                if(result.status==='ready') directions[directionKey(query)]=result;
+              }
+              if(Object.keys(directions).length) await changeTrip(saved,current=>{
+                if(current.updatedAt!==saved.updatedAt) throw Error('行程已更新');
+                return {...current,directions:{...current.directions,...directions}};
+              });
+              session.finish();
+              notify((updated?'已选餐厅并更新餐费参考。':'已选餐厅，沿用原餐饮预算。')+(Object.keys(directions).length===routes.length?'':'部分接驳待核对。'));
+            } catch {
+              session.finish(signal.aborted?'cancelled':'failed');
+              notify('餐厅已保存，接驳路线待核对。');
+            }
+          } catch(error){session.finish(signal.aborted?'cancelled':'failed');throw error;}
+        }}
         onSaveHotel={viewingExample ? undefined : async input => { await saveUserHotel(selected, input); }}
         onSearchHotels={viewingExample ? undefined : (segmentKey, signal, onProgress) => searchTripHotels(selected, segmentKey, signal, onProgress)}
         onVerifyHotel={viewingExample ? undefined : (item, segmentKey, signal) => verifyTripHotel(selected, item, segmentKey, signal)}
@@ -1407,6 +1455,7 @@ export default function App() {
       {staleRun.tripId && <button className="text-button" onClick={() => { const id = staleRun.tripId!; setStaleRun(undefined); void openDraft(() => projectEditor.openProject(id)); }}>打开当前旅行需求</button>}
     </DetailDrawer>}
     {toast && <div className={`toast ${toast.error ? 'error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.error ? <span className="toast-alert">!</span> : <Check size={18}/>}<span>{toast.text}</span><button aria-label="关闭提示" className="icon-button" onClick={() => setToast(null)}><X size={16}/></button></div>}
+    <AssistantBrowserBar />
     {busy && isExtracting && <div className="modal-backdrop"><section className="progress-modal" role="dialog" aria-modal="true" aria-labelledby="progress-title"><LoaderCircle size={26} className="spin"/><h2 id="progress-title">{progress.text}</h2><p>{progress.detail || '正在读取输入。'}</p><div className="progress-track"><span/></div><span className="progress-note"><LoaderCircle size={13} className="spin"/> 请稍候，可随时停止</span><button className="secondary" onClick={() => { controller.current?.abort(); controller.current = null; setBusy(false); notify('已停止规划，当前草稿与原行程已保留'); }}>停止本次规划</button></section></div>}
     {deleteTarget && <div className="modal-backdrop"><section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title"><Trash2 size={28}/><h2 id="delete-title">删除这段旅行？</h2><p>“{deleteTarget.plan.title}”及其预订记录将从本机移除。你可以先导出备份。</p><div><button className="secondary" disabled={deleting} onClick={() => setDeleteTarget(null)}>保留行程</button><button className="danger" disabled={deleting} onClick={remove}>{deleting ? '正在删除…' : '删除行程'}</button></div></section></div>}
     {deleteDraftTarget && <div className="modal-backdrop"><section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-draft-title"><Trash2 size={28}/><h2 id="delete-draft-title">删除旅行草稿？</h2><p>“{deleteDraftTarget.draft.destination || '未命名旅行'}”的草稿、需求版本和关联任务将从本机移除。</p><div><button className="secondary" disabled={deleting} onClick={() => setDeleteDraftTarget(null)}>保留草稿</button><button className="danger" disabled={deleting} onClick={removeDraft}>{deleting ? '正在删除…' : '删除草稿'}</button></div></section></div>}

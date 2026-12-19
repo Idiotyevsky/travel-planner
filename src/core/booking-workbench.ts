@@ -4,6 +4,16 @@ import { selectedHotel, hotelCtripUrl } from './hotels';
 import { bookingCostProjection } from './booking-ledger';
 
 export type BookingRow = { key: string; category: 'hotel' | 'ticket' | 'transport'; title: string; dates: string[]; choice: string; amount: number | null; booked: boolean; booking?: TravelPlan['bookings'][number]; stays?: { date: string; choice: string; amount: number | null; url?: string; option: TravelPlan['bookings'][number]['options'][number] }[]; option?: TravelPlan['bookings'][number]['options'][number] };
+// Free admission may still need a timed reservation. Keep any paid or
+// unconfirmed option visible and never clear an existing booking.
+export function walkInOnly(booking: TravelPlan['bookings'][number]) {
+  if (booking.category !== 'ticket' || !booking.options.length) return false;
+  const text = [booking.title, booking.strategy, booking.when, ...booking.options.flatMap(o => [o.detail, o.conditions])].join(' ');
+  const hasNoReservation = /(?:无需|不用|不必|免)(?:提前)?预约/.test(text);
+  const conflict = /(?:必须|须|需要|需|建议|限时|实名|提前|分时)(?:提前|实名|分时)?预约/.test(text.replace(/(?:无需|不用|不必|免)(?:提前)?预约/g, ''));
+  return hasNoReservation && !conflict && booking.options.every(o => o.price === 0 && !/付费|另购|另付/.test(o.conditions));
+}
+
 export function bookingRows(trip: SavedTrip): BookingRow[] {
   const rows: BookingRow[] = trip.plan.bookings.filter(b => b.category !== 'hotel').map(b => {
     const chosen = b.options.filter(o => o.selected), option = chosen.length === 1 ? chosen[0] : b.options.length === 1 ? b.options[0] : undefined;

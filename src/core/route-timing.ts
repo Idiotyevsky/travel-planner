@@ -15,7 +15,16 @@ export function routeTimeWindow(day: TravelPlan['days'][number], from: RouteStop
   const departures = from.items.filter(item => !to.items.includes(item));
   const arrivals = to.items.filter(item => !from.items.includes(item));
   if (departures.length && arrivals.length) {
-    const departure = Math.max(...departures.map(item => timeMinutes(item.end)));
+    // The map sometimes collapses a hotel neighbourhood into the next
+    // hotel stop. A local transfer leaving this stop is travel time, not dwell.
+    const departure = Math.max(...departures.map(item => {
+      const [origin,destination]=item.location.split('→').map(s=>s.trim());
+      const toHotel=arrivals.some(a=>a.category==='hotel') && item.category==='transport' &&
+        ['walking','transit','driving'].includes(item.transportMode || '') &&
+        origin===from.name && destination && destination!==origin &&
+        /酒店|宾馆|住处|片区|一带/.test(destination+item.title);
+      return timeMinutes(toHotel?item.start:item.end);
+    }));
     // A transport item whose location is its destination arrives at its end.
     // Counting its start as arrival incorrectly reports a zero-minute transfer.
     const arrival = Math.min(...arrivals.map(item => timeMinutes(item.category === 'transport' ? item.end : item.start)));
@@ -60,11 +69,12 @@ export function scheduleActivityRouteLegs(trip: SavedTrip, dayIndex: number, now
 
 export function scheduleRouteChecks(date: string, legs: ReturnType<typeof scheduleRouteLegs>): Check[] {
   const checks: Check[] = [], missing: string[] = [];
-  for (const { from, to, window, required, status, service } of legs) {
+  for (const { from, to, window, required, status, service, mode } of legs) {
     const scope = `${date}:${from.key}:${to.key}`, label = `${from.name}→${to.name}`;
     if (service) checks.push({ severity: 'warning', code: 'route_time_service_pending', scope, message: `${date}「${label}」的${transportModeLabels[service]}时刻、候车或实际用时待核对。驾车耗时仅供参考。` });
     else if (status === 'missing') missing.push(label);
     else if (status === 'stale') checks.push({ severity: 'warning', code: 'route_time_stale', scope, message: `${date}「${label}」复用已存路线；耗时数据已过期，未视作最新交通条件。` });
+    else if (window && mode==='walking' && required!==undefined && required>90 && required>3*Math.max(0,window.available)) checks.push({severity:'error',code:'route_time_conflict',scope,message:date+'「'+label+'」步行耗时异常（实际路线约需'+required+'分钟），请先核对同名地点和出入口。'});
     else if (window && required !== undefined && required > window.available) checks.push({ severity: 'error', code: 'route_time_conflict', scope, message: `${date}「${label}」实际路线约需${required}分钟，安排仅留${window.available}分钟，缺少${required - window.available}分钟；后续安排尚未通过衔接检查。` });
   }
   if (missing.length) checks.push({ severity: 'warning', code: 'route_time_missing', scope: date, message: `${date}有${missing.length}段主要接驳尚无完整位置或耗时依据（${missing.slice(0, 3).join('、')}${missing.length > 3 ? '等' : ''}）；暂不能确认衔接可行。` });

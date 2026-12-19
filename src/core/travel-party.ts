@@ -54,6 +54,29 @@ export function occupancyMatches(first: HotelParty, second: HotelParty) {
     agesKey(first.childAges) === agesKey(second.childAges) && roomOccupancyKey(first.roomOccupancy) === roomOccupancyKey(second.roomOccupancy);
 }
 
+// Resolve a pair of yearless Ctrip controls from the date of observation in China.
+// Never copy dates from request/URL. A missing weekday or conflicting control stays unverified.
+export function observedStayDates(observed: HotelPageContext['observed'], queriedAt = new Date().toISOString()) {
+  if (observed.checkIn || observed.checkOut) return observed;
+  const time = Date.parse(queriedAt);
+  if (!Number.isFinite(time)) return observed;
+  const today = new Date(time + 8 * 3600000).toISOString().slice(0, 10);
+  const year = Number(today.slice(0, 4));
+  const parse = (label?: string) => {
+    const m = label?.normalize('NFKC').trim().match(/^(\d{1,2})月(\d{1,2})日\s*\((?:周|星期)([日一二三四五六])\)$/);
+    if (!m) return;
+    for (const y of [year, year + 1]) {
+      const date = new Date(Date.UTC(y, +m[1] - 1, +m[2]));
+      const iso = date.toISOString().slice(0, 10);
+      if (date.getUTCMonth() + 1 === +m[1] && date.getUTCDate() === +m[2] && iso >= today &&
+          Date.parse(iso) - Date.parse(today) <= 380 * 86400000 && '日一二三四五六'[date.getUTCDay()] === m[3]) return iso;
+    }
+  };
+  const checkIn = parse(observed.displayedCheckIn), checkOut = parse(observed.displayedCheckOut);
+  return checkIn && checkOut && checkIn < checkOut && Date.parse(checkOut) - Date.parse(checkIn) <= 14 * 86400000
+    ? { ...observed, checkIn, checkOut } : observed;
+}
+
 export function hotelSelectionMatches(request: HotelQuery, observed: HotelPageContext['observed']) {
   if (request.partyUnconfirmed || !(['checkIn', 'checkOut', 'adults', 'rooms'] as const).every(key => observed[key] === request[key])) return false;
   const ages = request.childAges || [];

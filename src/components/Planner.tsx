@@ -1,11 +1,15 @@
+import type {VerifyHandler,VerifyRequest} from '../core/xhs-research';
+import {combineClues} from '../core/trip-research';
+import {studyDepth} from '../core/note-strategy';
 import { PreferenceStrip } from './TravelPreferences';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Compass, ListChecks, LoaderCircle, MapPin, Send, Sparkles, WandSparkles } from 'lucide-react';
 import type { Settings, TripDraft } from '../core/types';
-import { generateTripSkeleton, reviseTripSkeleton, skeletonToPlanningNotes, type TripSkeleton } from '../core/skeleton-planner';
+import {SkeletonStay} from './SkeletonStay';
+import { generateTripSkeleton, reviseTripSkeleton, confirmedNotes, type TripSkeleton } from '../core/skeleton-planner';
 import {
-  applyDiscoveryToDraft,
-  fetchMoreHiddenSpots,
+  applyDiscoveryToDraft, retainDiscoveryChoices,
+  landmarkKey, discoveryCitiesForDraft,
   generateCityDiscovery,
   type CityDiscoveryBoardData,
 } from '../core/city-discovery-agent';
@@ -32,27 +36,111 @@ const paceLabels = { relaxed: '轻松慢游', balanced: '均衡安排', packed: 
 function Choices({ values, selected, onSelect }: { values: string[]; selected: string | string[]; onSelect: (value: string) => void }) {
   return <div className="choices">{values.map(value => { const active = Array.isArray(selected) ? selected.includes(value) : selected === value; return <button type="button" key={value} className={`choice ${active ? 'selected' : ''}`} aria-pressed={active} onClick={() => onSelect(value)}>{value}{active && <Check size={15}/>}</button>; })}</div>;
 }
+type PendingVerification=VerifyRequest & {finish:(choice:'continue'|'skip')=>void};
+function VerificationDialog({request,cancel}:{request:PendingVerification;cancel?:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [state,setState]=useState<'ready'|'opening'|'opened'|'error'>('ready');
+  useEffect(()=>{
+    const el=dialog.current!;
+    el.showModal();
+    return ()=>el.close();
+  },[]);
+  const open=async()=>{
+    setState('opening');
+    try{await request.show();setState('opened')}catch{setState('error')}
+  };
+  return <dialog ref={dialog} className="atlas-verify" aria-labelledby="xhs-verify-title"
+    onCancel={e=>{e.preventDefault();request.finish('skip')}}>
+    <small>调研暂停 · 已读 {request.readCount} 篇小红书笔记</small>
+    <h3 id="xhs-verify-title">{request.repeated?'小红书仍需验证':'小红书需要登录或验证'}</h3>
+    <p>请在小红书窗口手动完成验证，再回来点「继续」。</p>
+    <p className="atlas-resume">继续后将{request.title}</p>
+    {state==='error'&&<p role="alert">未能打开窗口，请再试一次或跳过。</p>}
+    <div>
+      <button type="button" className={state==='opened'?'secondary':'primary'} disabled={state==='opening'} onClick={()=>void open()}>
+        {state==='opened'?'重新打开窗口':state==='opening'?'正在打开…':'去验证'}</button>
+      <button type="button" className={state==='opened'?'primary':'secondary'} disabled={state==='opening'} onClick={()=>request.finish('continue')}>验证完成，继续</button>
+    </div>
+    <small>10 分钟后自动跳过小红书，保留已读资料。</small>
+    <div><button type="button" className="text-button" onClick={()=>request.finish('skip')}>跳过小红书</button>
+      {cancel&&<button type="button" className="text-button" onClick={cancel}>取消本轮调研</button>}</div>
+  </dialog>;
+}
+
 export default function Planner({ step, onStep, draft, onChange, onExtract, onGenerate, onDemo, connected, settings, reviewVersion, extractedChanges = [], onOpenCounsel }: Props) {
   const [attempted, setAttempted] = useState(false), [editingCommitment, setEditingCommitment] = useState(false), root = useRef<HTMLDivElement>(null);
   const [reviewedSuggestions, setReviewedSuggestions] = useState('');
-  const [discovery, setDiscovery] = useState<CityDiscoveryBoardData | null>(null);
+  const cities=discoveryCitiesForDraft(draft);
+  const [boards,setBoards]=useState<Record<string,CityDiscoveryBoardData>>({});
+  const [current,setCurrent]=useState('');
+  const discovery=boards[current];
+  const selections=useRef<Record<string,DiscoverySelection>>({});
+  const discoveryAbort=useRef<AbortController|null>(null);
+  useEffect(()=>()=>discoveryAbort.current?.abort(),[]);
+  const setDiscovery=(update:(board:CityDiscoveryBoardData)=>CityDiscoveryBoardData)=>{
+    setBoards(all=>all[current]?{...all,[current]:update(all[current])}:all);
+  };
+  const depth=studyDepth(settings?.apiPolicy);
+  const skipStudy=useRef<AbortController|null>(null);
+  const [investigating,setInvestigating]=useState('');
+  const [activity,setActivity]=useState<string[]>([]);
+  const logProgress=(msg:string)=>{
+    setStudyProgress(msg);
+    setActivity(rows=>[...rows.slice(-29),msg]);
+  };
+  const [verification,setVerification]=useState<PendingVerification>();
+  const verifyXhs:VerifyHandler=request=>new Promise(resolve=>{
+    if(request.signal.aborted){resolve('skip');return}
+    let settled=false;
+    const finish=(choice:'continue'|'skip')=>{
+      if(settled)return;
+      settled=true;
+      clearTimeout(timer);
+      request.signal.removeEventListener('abort',skip);
+      setVerification(current=>current?.finish===finish?undefined:current);
+      resolve(choice);
+    };
+    const skip=()=>finish('skip');
+    const timer=setTimeout(skip,10*60*1000);
+    request.signal.addEventListener('abort',skip,{once:true});
+    setVerification({...request,finish});
+  });
+  const [studyProgress,setStudyProgress]=useState("");
   const [discoveryBusy, setDiscoveryBusy] = useState(false);
   const [discoveryMoreBusy, setDiscoveryMoreBusy] = useState(false);
   const [discoveryError, setDiscoveryError] = useState('');
   const [skeleton, setSkeleton] = useState<TripSkeleton | null>(null);
+  const [stayChoices,setStayChoices]=useState<Record<string,string>>({});
+  useEffect(()=>{
+    setStayChoices({});
+    if(skeleton)root.current?.querySelector('.skeleton-preview-card')?.scrollIntoView({block:'start'});
+  },[skeleton]);
   const [skeletonBusy, setSkeletonBusy] = useState(false), [skeletonError, setSkeletonError] = useState('');
   const [skeletonFeedback, setSkeletonFeedback] = useState('');
-  const lastDestinationRef = useRef(draft.destination.trim());
+  const discoveryPanel=useRef<HTMLElement>(null);
+  const picking=step===2 && (!!discovery||discoveryBusy) && !skeleton;
+  useEffect(()=>{
+    if(picking)discoveryPanel.current?.scrollIntoView({block:'start'});
+  },[picking]);
+  const lastDestinationRef = useRef(cities.join('|'));
   useEffect(() => {
-    const trimmed = draft.destination.trim();
+    const trimmed=cities.join('|');
     if (trimmed !== lastDestinationRef.current) {
       lastDestinationRef.current = trimmed;
-      setDiscovery(null);
+      discoveryAbort.current?.abort();
+      setDiscoveryBusy(false);setDiscoveryMoreBusy(false);
+      discoveryAbort.current=new AbortController();
+      const retained=Object.fromEntries(Object.entries(boards).filter(([city])=>cities.includes(city)));
+      setBoards(retained);
+      setCurrent(city=>retained[city] ? city : cities.find(c=>retained[c]) || '');
+      for(const city of Object.keys(selections.current)){
+        if(!retained[city])delete selections.current[city];
+      }
       setDiscoveryError('');
       setSkeleton(null);
       setSkeletonError('');
     }
-  }, [draft.destination]);
+  }, [draft.destination,draft.waypoints]);
   const update = <K extends keyof TripDraft>(key: K, value: TripDraft[K]) => onChange({ ...draft, [key]: value });
   const dates = tripDates(draft), rooms = draft.roomCount ?? Math.ceil(draft.travelers / 2), nights = Math.max(0, dates.length - 1), total = totalBudget(draft);
   const lodging = draft.hotelNightlyBudget != null && !hotelBudgetError(draft) && Number.isInteger(rooms) && rooms > 0 ? Math.round(draft.hotelNightlyBudget * rooms * nights * 100) / 100 : null;
@@ -70,7 +158,13 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       el?.querySelector<HTMLElement>('input:not(:disabled), select, button:not(:disabled)')?.focus({ preventScroll: true });
     });
   };
+  const stopInvestigation=()=>{
+    discoveryAbort.current?.abort();
+    discoveryAbort.current=null;
+    setDiscoveryBusy(false);setDiscoveryMoreBusy(false);setStudyProgress('');
+  };
   const changeStep = (value: PlannerStep, section?: string) => {
+    if(value!==2){stopInvestigation();setSkeleton(null)}
     onStep(value);
     if (section) focusSection(section);
     else requestAnimationFrame(() => {
@@ -99,8 +193,11 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       return;
     }
     if (approvedSkeleton) {
-      const guidance = skeletonToPlanningNotes(approvedSkeleton);
-      const mergedNotes = [draft.notes.trim(), guidance].filter(Boolean).join('\n\n').slice(0, 3000);
+      const mergedNotes=confirmedNotes(approvedSkeleton,draft,stayChoices);
+      if(!mergedNotes){
+        setSkeletonError('初稿无法完整写入。请检查日期和必去地点，精简描述，或返回后按已选景点直接生成。');
+        return;
+      }
       const nextDraft = { ...draft, notes: mergedNotes };
       onChange(nextDraft);
       onGenerate(nextDraft);
@@ -127,7 +224,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       setSkeletonBusy(false);
     }
   };
-  const buildDiscovery = async () => {
+  const buildDiscovery = async (city=current||draft.destination.trim()) => {
     if (routeErrors.length || errors.length || commitmentErrors.length || reviewSuggestions) {
       setAttempted(true);
       if (routeErrors.length) changeStep(0, 'planner-route');
@@ -135,36 +232,54 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       return;
     }
     if (!settings || !canUseLlm(settings, 'fast')) { onGenerate(); return; }
-    setDiscoveryBusy(true); setDiscoveryError(''); setSkeleton(null);
+    setStudyProgress("");setDiscoveryBusy(true); setDiscoveryError(''); setSkeleton(null);
+    discoveryAbort.current?.abort();
+    const ctl=new AbortController();
+    discoveryAbort.current=ctl;
+    const skip=new AbortController();
+    skipStudy.current=skip;
+    setActivity([]);setInvestigating(city);
     try {
-      const next = await generateCityDiscovery(draft, settings, new AbortController().signal);
-      setDiscovery(next);
-    } catch (error) {
-      setDiscoveryError(error instanceof Error ? error.message : '城市点菜台生成失败，可直接生成行程或重试。');
+      const board=await generateCityDiscovery(draft,settings,ctl.signal,city,msg=>{
+        if(!ctl.signal.aborted)logProgress(msg);
+      },depth,skip.signal,undefined,verifyXhs);
+      if(ctl.signal.aborted)return;
+      const selected=selections.current[city];
+      setBoards(prev=>({...prev,[city]:retainDiscoveryChoices(board,prev[city],selected)}));
+      setCurrent(city);
+    } catch(error){
+      if(!ctl.signal.aborted)setDiscoveryError(error instanceof Error ? error.message : '未能完成调研，请重试。');
     } finally {
-      setDiscoveryBusy(false);
+      if(!ctl.signal.aborted)setDiscoveryBusy(false);
     }
   };
-  const loadMoreHidden = async () => {
-    if (!discovery || !settings || !canUseLlm(settings, 'fast') || discoveryMoreBusy) return;
-    setDiscoveryMoreBusy(true); setDiscoveryError('');
-    try {
-      const existing = discovery.spots.map(s => s.name);
-      const extra = await fetchMoreHiddenSpots(draft, existing, settings, new AbortController().signal);
-      setDiscovery(prev => prev ? {
-        ...prev,
-        spots: [...prev.spots, ...extra.map((s, idx) => ({ ...s, id: `${s.id}-${Date.now()}-${idx}` }))],
-      } : prev);
-    } catch (error) {
-      setDiscoveryError(error instanceof Error ? error.message : '补充小众推荐暂未成功，请稍后重试。');
-    } finally {
-      setDiscoveryMoreBusy(false);
+  const refineDiscovery=async (choice:DiscoverySelection,question:string)=>{
+    if(!discovery||!settings||discoveryMoreBusy||discoveryBusy)return false;
+    const ctl=new AbortController();
+    discoveryAbort.current?.abort();
+    discoveryAbort.current=ctl;
+    const skip=new AbortController();
+    skipStudy.current=skip;
+    setDiscoveryMoreBusy(true);setDiscoveryError('');setSkeletonError('');
+    setStudyProgress('正在回看已读资料');
+    try{
+      const next=await generateCityDiscovery(draft,settings,ctl.signal,current,
+          msg=>{if(!ctl.signal.aborted)setStudyProgress(msg)},depth,skip.signal,{board:discovery,question,choices:choice},verifyXhs);
+        ctl.signal.throwIfAborted();
+        setDiscovery(prev=>retainDiscoveryChoices(next,prev,choice));
+      return true;
+    }catch(error){
+      if(!ctl.signal.aborted)setDiscoveryError(error instanceof Error?error.message:'暂时无法完成，请稍后再试。');
+      return false;
+    }finally{
+      if(!ctl.signal.aborted)setDiscoveryMoreBusy(false);
     }
   };
-  const addCustomDiscoverySpot = (name: string) => {
+  const addCustomDiscoverySpot = (name: string,area?:string) => {
     setDiscovery(prev => {
       if (!prev) return prev;
-      if (prev.spots.some(s => s.name.trim().toLowerCase() === name.trim().toLowerCase())) return prev;
+      const existing=prev.spots.find(s=>landmarkKey(s.name,current)===landmarkKey(name,current));
+      if(existing)return {...prev,spots:prev.spots.map(s=>s===existing?{...s,custom:true,reserve:false,defaultPick:'must' as const}:s)};
       return {
         ...prev,
         spots: [
@@ -173,7 +288,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
             id: `custom-${Date.now()}`,
             name: name.trim(),
             category: 'hidden',
-            area: '自选加入',
+            area:area||current,
             duration: '弹性安排',
             honestTake: '你手动加入的心仪去处，已自动标为「必去」并锁入后续规划。',
             defaultPick: 'must',
@@ -183,13 +298,27 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       };
     });
   };
+  const allSelections=(selection:DiscoverySelection)=>{
+    const entries=cities.map(city=>({city,pick:city===current?selection:selections.current[city]})).filter(e=>e.pick);
+    if(entries.length<=1)return selection;
+    return {
+      travelResearch:combineClues(entries.map(e=>e.pick.travelResearch||[])),
+      spotResearch:entries.flatMap(e=>e.pick.spotResearch||[]),
+      mustNames:entries.flatMap(e=>e.pick.mustNames),
+      maybeNames:entries.flatMap(e=>e.pick.maybeNames||[]),
+      releasedNames:entries.flatMap(e=>e.pick.releasedNames),
+      dropNames:entries.flatMap(e=>e.pick.dropNames).filter(n=>!entries.some(e=>e.pick.mustNames.includes(n))),
+      cityNotes:entries.map(({city,pick})=>city+' · 必去 '+(pick.mustNames.join('、')||'不限')+' · 有空 '+(pick.maybeNames?.join('、')||'不限')+' · 避开 '+(pick.dropNames.join('、')||'无')),
+      spotNotes:Object.fromEntries(entries.flatMap(e=>Object.entries(e.pick.spotNotes||{}).map(([n,v])=>[e.city+' · '+n,v]))),
+    };
+  };
   const handleDiscoverySkeleton = (selection: DiscoverySelection) => {
-    const merged = applyDiscoveryToDraft(draft, selection);
+    const merged = applyDiscoveryToDraft(draft, allSelections(selection));
     onChange(merged);
     void buildSkeleton(merged);
   };
   const handleDiscoveryGenerate = (selection: DiscoverySelection) => {
-    const merged = applyDiscoveryToDraft(draft, selection);
+    const merged = applyDiscoveryToDraft(draft, allSelections(selection));
     onChange(merged);
     onGenerate(merged);
   };
@@ -207,7 +336,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
     }
   };
   const formatMoney = (n: number) => `¥${n.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
-  return <div className="planner-studio" ref={root}>
+  return <div className={picking?'planner-studio exploring':'planner-studio'} ref={root}>
     <header className="release-page-heading"><h1>规划旅行</h1><button className="text-button" onClick={onDemo}>查看示例</button></header>
     <PreferenceStrip draft={draft} update={onChange}/>
     <ol className="planner-steps" aria-label="规划步骤">
@@ -216,7 +345,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
           onClick={() => advance(index as PlannerStep)}>{index < step ? <Check size={16} aria-hidden/> : <span>{index + 1}</span>}{label}</button>
       </li>)}
     </ol>
-    <div className="studio-layout"><div className="studio-fields">
+    <div className={picking?'studio-layout is-picking':'studio-layout'}><div className="studio-fields">
       <div hidden={step !== 0} className="planner-step-panel">
         <details className="planner-extract" open><summary>一句话描述想法（AI 自动填表）</summary>
           <label className="sr-only" htmlFor="description">旅行描述</label>
@@ -252,13 +381,13 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       <details><summary><strong>特别要求与已订安排</strong><span>{draft.notes || '按需补充'}</span></summary><div><label className="field"><span>需要保留或避开的安排</span><textarea rows={3} maxLength={3000} value={draft.notes} onChange={e=>update('notes',e.target.value)} placeholder="例如：不爬山；第二晚已订某酒店，请保留。"/></label></div></details>
       <FixedCommitmentsEditor draft={draft} errors={commitmentErrors} showErrors={attempted} suggestions={suggestions} showSuggestionReview={reviewSuggestions} onKeepAsNotes={() => setReviewedSuggestions(suggestionKey)} onChange={items => update('fixedCommitments', items)} onEditingChange={setEditingCommitment}/></section>
       </div>
-      <section hidden={step !== 2} className="planner-confirm" aria-labelledby="planner-confirm-title">
+      <section hidden={step !== 2||picking} className="planner-confirm" aria-labelledby="planner-confirm-title">
         <h2 id="planner-confirm-title">确认行程</h2>
-        <div><span>路线与日期</span><p>{routeLabel(draft)}<br/>{draft.startDate} 至 {draft.endDate} · {dates.length} 天<br/>{draft.startTime} 出发 · {draft.endTime} 前返回</p>
+        <div className="trip-summary-row"><span>路线与日期</span><p>{routeLabel(draft)}<br/>{draft.startDate} 至 {draft.endDate} · {dates.length} 天<br/>{draft.startTime} 出发 · {draft.endTime} 前返回</p>
           <button className="text-button" onClick={() => changeStep(0)}>修改路线</button></div>
-        <div><span>同行与预算</span><p>{draft.travelers} 人 · {draft.companions}<br/>总预算 {formatMoney(total)}{draft.budgetType === 'person' ? ` · 每人 ${formatMoney(draft.budget)}` : ''}{draft.budgetHardLimit ? ' · 上限' : ''}<br/>{draft.includeTransport ? '含往返交通' : '往返交通另计'}</p>
+        <div className="trip-summary-row"><span>同行与预算</span><p>{draft.travelers} 人 · {draft.companions}<br/>总预算 {formatMoney(total)}{draft.budgetType === 'person' ? ` · 每人 ${formatMoney(draft.budget)}` : ''}{draft.budgetHardLimit ? ' · 上限' : ''}<br/>{draft.includeTransport ? '含往返交通' : '往返交通另计'}</p>
           <button className="text-button" onClick={() => changeStep(1)}>修改预算</button></div>
-        <div><span>旅行偏好</span><p>{paceLabels[draft.pace]} · 交通：{draft.transport} · 住宿：{draft.hotel}
+        <div className="trip-summary-row"><span>旅行偏好</span><p>{paceLabels[draft.pace]} · 交通：{draft.transport} · 住宿：{draft.hotel}
           {draft.interests.length > 0 && <><br/>{draft.interests.join('、')}</>}
           {draft.mustVisit && <><br/>必去 {draft.mustVisit}</>}
           {!!draft.fixedCommitments?.length && <><br/>{draft.fixedCommitments.length} 项固定安排</>}</p>
@@ -266,30 +395,16 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
         {!connected && <p className="compact-notice">连接模型后可生成行程。</p>}
         {discoveryError && <p className="studio-error" role="alert">{discoveryError}</p>}
         {skeletonError && <p className="studio-error" role="alert">{skeletonError}</p>}
-        {discovery && !skeleton && (
-          <CityDiscoveryBoard
-            data={discovery}
-            settings={settings}
-            loadingMore={discoveryMoreBusy}
-            busyAction={skeletonBusy || discoveryBusy}
-            onAddCustomSpot={addCustomDiscoverySpot}
-            onLoadMore={() => void loadMoreHidden()}
-            onRegenerate={() => void buildDiscovery()}
-            onBuildSkeleton={handleDiscoverySkeleton}
-            onGenerateFull={handleDiscoveryGenerate}
-          />
-        )}
         {skeleton && (
           <section className="skeleton-preview-card" aria-label="行程骨架预览">
             <header className="skeleton-preview-head">
               <span className="section-kicker"><Sparkles size={13} aria-hidden /> 路线初稿</span>
               <h3>{skeleton.title}</h3>
               <p>{skeleton.summary}</p>
+              {skeleton.transportPreview?.map(leg => <small key={leg.direction} style={{display:'block'}}>
+                {leg.direction} · {leg.route} · {leg.options.length ? '查到候选班次，正式规划时复核' : leg.timingOnly.length ? '仅有时刻参考，余票待核' : '班次待核，抵离时间可能调整'}
+              </small>)}
             </header>
-            <div className="skeleton-stay-bar">
-              <strong>建议下榻片区：{skeleton.stayArea}</strong>
-              <span>{skeleton.stayReason}</span>
-            </div>
             <ol className="skeleton-day-list">
               {skeleton.days.map((day, idx) => (
                 <li key={day.date}>
@@ -302,6 +417,10 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
                 </li>
               ))}
             </ol>
+            {nights>0&&settings&&cities.filter(city=>cities.length===1||skeleton.days.slice(0,-1).some(d=>d.city.includes(city.replace(/市$/,'')))).map(city=>
+              <SkeletonStay key={city} city={city} board={boards[city]} draft={draft} settings={settings}
+                skeleton={skeleton} disabled={skeletonBusy} single={cities.length===1} value={stayChoices[city]}
+                select={name=>setStayChoices(prev=>({...prev,[city]:name}))}/>)}
             <div className="skeleton-budget-row">
               {skeleton.budgetSplit.map((row, idx) => (
                 <span key={idx} className="skeleton-budget-chip">
@@ -324,11 +443,41 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
           </section>
         )}
       </section>
-      <footer className="planner-controls">
+      <section ref={discoveryPanel} aria-label="挑景点" className="discovery-panel" hidden={step!==2||!!skeleton||(!discovery&&!discoveryBusy)}>
+        {verification&&<VerificationDialog request={verification} cancel={discoveryBusy||discoveryMoreBusy?stopInvestigation:undefined}/>}
+        {discovery && !skeleton && !discoveryBusy && cities.length>1 && <nav className="atlas-switch" aria-label="按城市选择">{cities.map(city=><button key={city} type="button" disabled={discoveryBusy||discoveryMoreBusy} aria-pressed={current===city} onClick={()=>{setDiscoveryError('');if(boards[city])setCurrent(city);else void buildDiscovery(city)}}>{city}</button>)}</nav>}
+        {discoveryBusy && <div className="atlas-wait">
+          <Compass size={42} strokeWidth={1.2}/>
+          <small>目的地调研 · {dates.length} 天</small>
+          <h2>正在认识{investigating}</h2>
+          <p role="status">{studyProgress||'准备旅行资料'}</p>
+          {activity.length>1&&<details><summary>查看调研进度</summary>
+            <ol>{activity.slice(0,-1).map((row,i)=><li key={i}>{row}</li>)}</ol></details>}
+          <div><button type="button" className="secondary" disabled={skipStudy.current?.signal.aborted} onClick={()=>{
+            skipStudy.current?.abort();setStudyProgress('正在用已有资料整理推荐');
+          }}>用已有资料继续</button>
+          <button type="button" className="text-button" onClick={stopInvestigation}>取消</button></div>
+        </div>}
+        {(discoveryError||skeletonError)&&<p className="studio-error" role="alert">{discoveryError||skeletonError}</p>}
+        {Object.values(boards).map(board=><div className="discovery-city" key={board.city} hidden={!picking||discoveryBusy||current!==board.city}>
+          <CityDiscoveryBoard data={board} draft={draft} settings={settings}
+            onSelection={value=>{selections.current[board.city]=value}}
+            loadingMore={discoveryMoreBusy}
+            busyAction={skeletonBusy || discoveryBusy}
+            onAddCustomSpot={addCustomDiscoverySpot}
+            onRefine={refineDiscovery} onVerify={verifyXhs} progress={studyProgress} onCancel={stopInvestigation}
+            onBack={()=>changeStep(1)}
+            onRegenerate={() => void buildDiscovery()}
+            onBuildSkeleton={handleDiscoverySkeleton}
+            onGenerateFull={handleDiscoveryGenerate}
+          />
+        </div>)}
+      </section>
+      <footer className="planner-controls" hidden={picking}>
         {step > 0 && <button className="secondary" onClick={() => changeStep(step === 2 ? 1 : 0)}><ArrowLeft size={16} aria-hidden/>上一步</button>}
         {step < 2 ? <button className="primary" onClick={() => advance(step === 0 ? 1 : 2)}>下一步<ArrowRight size={16} aria-hidden/></button>
           : skeleton ? <>
-              {discovery && <button className="secondary" disabled={skeletonBusy} onClick={() => setSkeleton(null)}><ListChecks size={15}/>返回调去处</button>}
+              {discovery && <button className="secondary" disabled={skeletonBusy} onClick={() => setSkeleton(null)}><ListChecks size={15}/>返回挑景点</button>}
               <button className="secondary" disabled={skeletonBusy} onClick={() => void buildSkeleton()}>{skeletonBusy ? <LoaderCircle size={15} className="spin"/> : <Sparkles size={15}/>}换一版思路</button>
               <button className="primary" disabled={skeletonBusy} onClick={() => start(skeleton)}>确认初稿并生成完整行程<ArrowRight size={16} aria-hidden/></button>
             </>
@@ -337,7 +486,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
               {connected && settings && canUseLlm(settings, 'fast') && (
                 <button className="primary" disabled={discoveryBusy || skeletonBusy} onClick={() => void buildDiscovery()}>
                   {discoveryBusy ? <LoaderCircle size={15} className="spin"/> : <ListChecks size={15}/>}
-                  {discoveryBusy ? '正在整理城市点菜台…' : '先挑景点与住宿片区（推荐）'}
+                  {discoveryBusy ? '正在查找景点…' : '挑景点'}
                 </button>
               )}
               {connected && settings && canUseLlm(settings, 'fast') && (

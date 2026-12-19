@@ -1,3 +1,14 @@
+import * as harness from './agent-harness';
+import { matchingPassage } from './fact-scope';
+import { reviewTrip } from './review-investigation';
+import { reviewHash, reviewSuggestions } from './plan-review';
+import { confirmedNotes, type TripSkeleton } from './skeleton-planner';
+import { tripDates } from './validation';
+import { repairCandidate, safeImprovement, simulateTiming } from './plan-repair';
+import { displaySummary, inspect, reviewStatus, itinerarySummary } from './plan-review';
+import { newPlanningRun, planningRunSchema } from './planning-run';
+import { sessionGaps } from './fact-scope';
+import { ApiSession } from './api-session';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { demoTrip } from './demo';
 import { changedScheduleDates, solveTripSchedule } from './schedule-solver';
@@ -391,4 +402,222 @@ it('requires both measured legs through the selected lodging and never substitut
   trip.plan.days[1].items = [activity('江桥公园自由活动', '江桥公园', '00:05', '00:20')];
   trip.placeLookups![placeLookupKey('杭州 · 江桥公园')] = trip.placeLookups![placeLookupKey('江桥公园')];
   expect(scheduleDayBoundaries(trip, now)[0].queries.map(step => [step.from.name, step.to.name])).toEqual([['江桥公园', name], [name, '江桥公园']]);
+});
+
+it('V2 按秒向上取整，局部调整后不得挤占后面的会面',()=>{
+  const {trip,now}=fixture();
+  Object.values(trip.directions!)[0].duration=947;
+  expect(inspect(trip,now).legs[0].deficit).toBe(11);
+  // An unlocated appointment must not lose travel time.
+  expect(repairCandidate(trip,now).trip).toBe(trip);
+  trip.plan.days[0].items[2].location='乙街';
+  const result=repairCandidate(trip,now);
+  expect(result.action).toBe('shift');
+  expect(result.trip.plan.days[0].items[1].start).toBe('09:46');
+  expect(result.trip.plan.days[0].items[2]).toEqual(trip.plan.days[0].items[2]);
+  expect(trip.plan.days[0].items[1].start).toBe('09:35');
+  const bad=structuredClone(result.trip);
+  bad.plan.days[0].items[2].start='10:05';
+  expect(safeImprovement(trip,bad,now)).toBe(false);
+});
+it('V2 不把过期路线或同名远途当作可移动时间',()=>{
+  const {trip,now}=fixture();
+  Object.values(trip.directions!)[0].duration=51239;
+  expect(inspect(trip,now).findings.some(c=>c.code==='review_place')).toBe(true);
+  expect(repairCandidate(trip,now).trip).toBe(trip);
+  expect(inspect(trip,now+86400001).legs[0].deficit).toBeUndefined();
+});
+it('V2 场次无对应凭证时只预留时间，保护已订演出',()=>{
+  const {trip}=fixture();
+  const item=trip.plan.days[0].items[0];
+  item.title='泉州木偶剧院提线木偶戏';
+  item.sourceIds=['五月演出表'];
+  trip.draft.endDate=trip.plan.days[0].date;
+  trip.checks=sessionGaps(trip);
+  expect(trip.checks[0].code).toBe('ticket_session_unverified');
+  expect(reviewStatus(trip)).toContain('待核实');
+  expect(itinerarySummary(trip.plan)).toContain('09:00 泉州木偶剧院');
+  item.bookingId='locked';trip.bookedIds=['locked'];
+  expect(sessionGaps(trip)).toHaveLength(0);
+});
+it('V2 两次复核共用检查点，恢复后不重复移动同一活动',async()=>{
+  const {trip}=fixture();
+  trip.plan.days[0].items.pop();
+  const run=newPlanningRun(trip.draft,'review-test');
+  run.reviewV2={version:1,mode:'local',elapsed:0,expanded:0,decisions:[],attempts:[]};
+  const runtime={run,save:vi.fn().mockResolvedValue(undefined)};
+  const checked=await reviewTrip(trip,'after_map',runtime,settings,{} as ApiSession,signal());
+  const restored={...run,reviewV2:planningRunSchema.parse(JSON.parse(JSON.stringify(run))).reviewV2};
+  const finished=await reviewTrip(checked,'after_dining',{...runtime,run:restored},settings,{} as ApiSession,signal());
+  expect(finished.plan.days).toEqual(checked.plan.days);
+  expect(restored.reviewV2?.decisions).toHaveLength(1);
+  expect(restored.reviewV2?.decisions[0]).toMatchObject({before:15,after:0});
+});
+
+it('V2 初稿过长仅压缩说明，日期或实际必去缺失时禁止交接',()=>{
+  const {trip}=fixture();
+  const draft={...trip.draft,mustVisit:'西湖',notes:'甲'.repeat(2700)};
+  const skeleton:TripSkeleton={title:'杭州散步',summary:'漫步湖边',stayArea:'西湖',stayReason:'就近住宿',budgetSplit:[],
+    days:tripDates(draft).map(date=>({date,city:'杭州',theme:'湖边散步',highlights:['西湖'],flavorHint:'乙'.repeat(140)}))};
+  const result=confirmedNotes(skeleton,draft);
+  expect(result).toContain(draft.notes);
+  for(const date of tripDates(draft))expect(result).toContain(date);
+  expect(confirmedNotes(skeleton,{...draft,notes:'甲'.repeat(2999)})).toBeUndefined();
+  expect(confirmedNotes({...skeleton,days:skeleton.days.slice(1)},draft)).toBeUndefined();
+  for(const d of skeleton.days)d.highlights=['仅路过西湖'];
+  expect(confirmedNotes(skeleton,draft)).toBeUndefined();
+});
+type Loop=Parameters<typeof harness.runPiToolLoop>[0];
+const invoke=async (o:Loop,name:string,args:unknown)=>{
+  const result=await o.tools.find(t=>t.name===name)!.execute(name,args);
+  return JSON.parse((result.content[0] as {text:string}).text);
+};
+function scriptPi(script:(o:Loop)=>Promise<void>){
+  return vi.spyOn(harness,'runPiToolLoop').mockImplementation(async o=>{
+    await script(o);
+    return {events:[],messages:[],rounds:1,calls:1,errorMessage:undefined};
+  });
+}
+it('V2 默认只检查，补查失败恢复后不再发送同一路段',async()=>{
+  const {trip}=fixture();
+  trip.plan.days[0].items.pop();
+  trip.plan.days[0].items[1].category='meal';
+  trip.plan.days[0].items[1].title='预约用餐';
+  trip.directions={};
+  const run=newPlanningRun(trip.draft,'recover-meal');
+  const runtime={run,save:vi.fn().mockResolvedValue(undefined)};
+  const query=vi.fn().mockRejectedValue(new Error('离线'));
+  const session={availableModels:()=>4,availableServices:()=>5,request:query} as unknown as ApiSession;
+  const enabled={...settings,hasAmapKey:true};
+  expect(await reviewTrip(trip,'after_dining',runtime,enabled,session,signal())).toBe(trip);
+  expect(query).not.toHaveBeenCalled();
+  run.reviewV2!.mode='assisted';
+  const spy=scriptPi(async o=>{
+    await invoke(o,'check_route',{issue:JSON.parse(o.userPrompt).routes[0]});
+    await invoke(o,'commit_plan',{candidate:'',suggestions:[]});
+  });
+  await reviewTrip(trip,'after_dining',runtime,enabled,session,signal());
+  const restored={...run,reviewV2:planningRunSchema.parse(JSON.parse(JSON.stringify(run))).reviewV2};
+  await reviewTrip(trip,'after_dining',{...runtime,run:restored},enabled,session,signal());
+  spy.mockRestore();
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(restored.reviewV2?.attempts).toHaveLength(1);
+});
+
+it('V2 只检查模式不移动活动，旧总览的日期冲突不会带入展示',async()=>{
+  const {trip}=fixture();
+  trip.plan.summary='次日上午游览甲公园。';
+  const original=structuredClone(trip);
+  const run=newPlanningRun(trip.draft,'observe');
+  await reviewTrip(trip,'after_map',{run,save:vi.fn()},settings,{} as ApiSession,signal());
+  expect(trip).toEqual(original);
+  expect(inspect(trip,Date.now()).findings.some(c=>c.code==='review_summary')).toBe(true);
+  expect(displaySummary(trip.plan)).not.toContain('次日上午');
+  expect(run.reviewV2?.decisions).toEqual([]);
+});
+
+it('专项调查只认可同日、同场馆的正文线索，拒绝旧排期和取消通知',()=>{
+  const goal={city:'泉州',venue:'木偶剧院',date:'2026-12-27',time:'17:00',show:true};
+  const page={id:'S1',url:'https://example.org/',title:'木偶剧院',excerpt:'',queriedAt:new Date().toISOString(),
+    content:'2026年12月27日 17：00 提线木偶戏',kind:'web' as const,state:'read' as const};
+  expect(matchingPassage(goal,page)).toBe(page.content);
+  expect(matchingPassage(goal,{...page,state:'discovered'})).toBeUndefined();
+  for(const content of ['2026年5月27日 17:00','2026年12月27日 18:00','2026年12月27日 17:00 停演']){
+    expect(matchingPassage(goal,{...page,content})).toBeUndefined();
+  }
+});
+it('专项调查缺正文则打开详情，保留引用且不改费用',async()=>{
+  const {trip}=fixture();
+  trip.plan.days[0].items[0].title='观看木偶戏';
+  const run=newPlanningRun(trip.draft,'investigate');
+  run.reviewV2={version:1,mode:'assisted',attempts:[],decisions:[],expanded:0,elapsed:0};
+  const request=vi.fn().mockResolvedValueOnce({results:[{title:'甲公园',url:'https://example.org/calendar'}]})
+    .mockResolvedValueOnce({title:'甲公园',content:trip.draft.startDate+' 09:00 木偶戏开演'});
+  const session={availableServices:()=>3,availableModels:()=>4,request,observationTime:()=>undefined} as unknown as ApiSession;
+  const spy=scriptPi(async o=>{
+    const result=await invoke(o,'search_evidence',{query:'甲公园木偶戏',topic:'ticket'});
+    await invoke(o,'read_evidence',{sourceId:result.results[0].sourceId});
+    await invoke(o,'commit_plan',{candidate:'',suggestions:[]});
+  });
+  const saved=await reviewTrip(trip,'after_dining',{run,save:vi.fn()},{...settings,searchEnabled:true},session,signal());
+  spy.mockRestore();
+  expect(request.mock.calls.map(c=>c[0])).toEqual(['search','read_page']);
+  expect(saved.research?.at(-1)?.result).toContain('同日线索');
+  expect(saved.plan.budget).toEqual(trip.plan.budget);
+  expect(sessionGaps(saved)).toHaveLength(1);
+  expect(run.reviewV2.attempts).toHaveLength(2);
+});
+
+it('Pi 能提出跨日建议但不能改动付费安排，冲突解决后自动隐藏',async()=>{
+  const {trip}=fixture();
+  trip.plan.days[0].items.pop();
+  trip.plan.days[0].items[1].cost=45;
+  const run=newPlanningRun(trip.draft,'pi-review');
+  run.reviewV2={version:1,mode:'assisted',attempts:[],decisions:[],expanded:0,elapsed:0};
+  const spy=scriptPi(async o=>{
+    const issue=JSON.parse(o.userPrompt).issues.find((v:{problem:string})=>v.problem.includes('还差')).issue;
+    await invoke(o,'commit_plan',{candidate:'',suggestions:[{issue,text:'考虑把乙街移至次日，先确认开放时间。'}]});
+  });
+  try{
+    const session=new ApiSession('planning','比较');
+    const saved=await reviewTrip(trip,'after_dining',{run,save:vi.fn()},settings,session,signal());
+    expect(saved.plan).toEqual(trip.plan);
+    expect(reviewSuggestions(saved)[0]).toContain('移至次日');
+    saved.directions={};
+    expect(reviewSuggestions(saved)).toEqual([]);
+  }finally{spy.mockRestore();}
+});
+it('Pi 无法提交未试算的编号，保留原行程',async()=>{
+  const {trip}=fixture();
+  trip.plan.days[0].items.pop();
+  const run=newPlanningRun(trip.draft,'pi-invalid');
+  run.reviewV2={version:1,mode:'assisted',attempts:[],decisions:[],expanded:0,elapsed:0};
+  const spy=scriptPi(async o=>{
+    await invoke(o,'commit_plan',{candidate:'forged',suggestions:[]});
+  });
+  try{
+    const result=await reviewTrip(trip,'after_dining',{run,save:vi.fn()},settings,new ApiSession('planning','比较'),signal());
+    expect(reviewHash(result)).toBe(reviewHash(trip));
+    expect(result.research?.at(-1)?.status).toBe('error');
+    expect(spy).toHaveBeenCalledTimes(1);
+  }finally{spy.mockRestore();}
+});
+it('Pi 提出自定义时间，先试算再提交，只有已验算的时间可以落地',async()=>{
+  const {trip,now}=fixture();
+  trip.plan.days[0].items.pop();
+  const edit={day:0,item:1,start:'09:55',end:'10:25'};
+  expect(()=>simulateTiming(trip,[{...edit,item:0}],now)).toThrow();
+  expect(()=>simulateTiming(trip,[{...edit,end:'10:00'}],now)).toThrow();
+  const run=newPlanningRun(trip.draft,'pi-proposal');
+  run.reviewV2={version:1,mode:'assisted',attempts:[],decisions:[],expanded:0,elapsed:0};
+  const spy=scriptPi(async o=>{
+    const dry=await invoke(o,'simulate_changes',{edits:[edit]});
+    expect(trip.plan.days[0].items[1].start).toBe('09:35');
+    await invoke(o,'commit_plan',{candidate:dry.candidate,suggestions:[]});
+  });
+  try{
+    const saved=await reviewTrip(trip,'after_dining',{run,save:vi.fn()},settings,new ApiSession('planning','比较'),signal());
+    expect(saved.plan.days[0].items[1].start).toBe('09:55');
+    expect(saved.planReview?.changes[0]).toContain('09:55');
+    expect(run.reviewV2.decisions[0]).toMatchObject({before:15,after:0});
+  }finally{spy.mockRestore();}
+});
+
+it('真实 Pi 循环通过工作区工具试算后提交，共用模型额度且不触发网络查询',async()=>{
+  const {trip}=fixture();
+  trip.plan.days[0].items.pop();
+  const run=newPlanningRun(trip.draft,'pi-loop');
+  run.reviewV2={version:1,mode:'assisted',attempts:[],decisions:[],expanded:0,elapsed:0};
+  const edit={day:0,item:1,start:'09:53',end:'10:23'};
+  const id=reviewHash(simulateTiming(trip,[edit],Date.now()));
+  const emit=(name:string,args:unknown)=>({choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,
+    tool_calls:[{id:'tool-'+name,type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+  request.mockResolvedValueOnce(emit('simulate_changes',{edits:[edit]}))
+    .mockResolvedValueOnce(emit('commit_plan',{candidate:id,suggestions:[]}));
+  const session=new ApiSession('planning','完整循环');
+  const saved=await reviewTrip(trip,'after_dining',{run,save:vi.fn()},settings,session,signal());
+  expect(request.mock.calls.map(c=>c[0])).toEqual(['chat','chat']);
+  expect(JSON.stringify(request.mock.calls[1][1])).toContain(id);
+  expect(saved.plan.days[0].items[1].start).toBe('09:53');
+  expect(session.snapshot().calls.map(c=>c.stage)).toEqual(['plan-review','plan-review']);
 });

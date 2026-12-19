@@ -68,7 +68,20 @@ function activeOptions(booking: Booking, booked: boolean): Option[] {
 function matchesProduct(label: string, { booking, option }: Entry) {
   const title = normalized(booking.title), name = normalized(option.name), value = normalized(label);
   if (title === value || name === value) return value.length >= 3;
+  const service = option.transportService;
+  if (booking.category==='transport' && service?.mode==='rail') {
+    const from = service.departure.station.replace(/站$/, '');
+    const to = service.arrival.station.replace(/站$/, '');
+    const route = from+'→'+to;
+    const compact = (s:string) => normalized(s.replace(/站(?=→| |$)/g,'').replace(/站(?=[GDCS])/g,''));
+    if ([route+service.serviceId+service.fareClass,service.serviceId+route+service.fareClass].some(form=>compact(label)===compact(form))) return true;
+  }
+  if (booking.category==='ticket' && booking.options.length===1 && /免费|预约/.test(title) &&
+      title.replace(/免费实名预约$|免费预约$/,'')===value.replace(/免费实名预约$|免费预约$/,'')) return true;
   const venue = title.replace(/门票$/, '');
+  if (booking.category==='ticket' && venue.length>=3 && booking.options.length===1 &&
+      /^(?:全价成人门票|成人全价票|成人票|成人门票|全价票|全票)$/.test(name.replace(venue,'')) &&
+      value.startsWith(venue) && /^(?:全价成人门票|成人全价票|成人票|成人门票|全价票|全票)$/.test(value.slice(venue.length))) return true;
   return name.length >= 3 && venue.length >= 2 && value.includes(name) && value.includes(venue) &&
     booking.options.filter(alternative => normalized(alternative.name).length >= 3 && value.includes(normalized(alternative.name))).length === 1;
 }
@@ -250,9 +263,15 @@ export function reconcileBookingCosts(plan: Plan, sources: Source[], draft: Trip
     const charges = party ? partyFareCharges(party) : mixedTransport && retained
       ? { amount: expenseTotal([retained]), base: retained, quantity: retained.quantity, extras: [], deposit: [] }
       : bookingOptionCharges(familyPending ? { ...option, price: null } : option, draft.travelers, booked ? { quantity: approvedQuantity ?? previous?.line.quantity } : undefined);
-    if (charges.amount === null && !rejected) continue;
-    const priorPending = rows.flatMap(row => (row.unpricedItems || []).map(line => ({ row, line })))
-      .find(({ line }) => !!line.costId && aliases.includes(line.costId));
+    const pendingTicket = booking.category === 'ticket' && !booked && charges.amount === null &&
+      !previous && plan.days?.some(d=>d.items.some(i=>i.category==='sight' && i.bookingId===booking.id));
+    if (charges.amount === null && !rejected && !pendingTicket) continue;
+    const pendingLines = rows.flatMap(row => (row.unpricedItems || []).map(line => ({ row, line })));
+    const namedPending = booking.category === 'ticket' ? pendingLines.filter(({ line }) =>
+      !line.costId && matchesBaseLine(line.label, entry) &&
+      active.filter(candidate => matchesBaseLine(line.label, candidate)).length === 1) : [];
+    const priorPending = pendingLines.find(({ line }) => !!line.costId && aliases.includes(line.costId))
+      ?? (namedPending.length === 1 ? namedPending[0] : undefined);
     const literalAggregate = rows.filter(row => !row.items?.length && matchesBaseLine(row.category, entry) && active.filter(candidate => matchesBaseLine(row.category, candidate)).length === 1);
     const row = previous?.row ?? priorPending?.row ?? (literalAggregate.length === 1 ? literalAggregate[0] : compatibleRow(plan, entry, draft, active, charges));
     if (!row) {
@@ -278,15 +297,15 @@ export function reconcileBookingCosts(plan: Plan, sources: Source[], draft: Trip
     }
     option.costId = id;
     for (const affected of new Set([row, ...matches.map(match => match.row), ...oldExtras.map(match => match.row), ...(priorPending ? [priorPending.row] : [])])) {
-      const hadPending = !!affected.unpricedItems?.some(item => !!item.costId && aliases.includes(item.costId));
+      const hadPending = affected === priorPending?.row || !!affected.unpricedItems?.some(item => !!item.costId && aliases.includes(item.costId));
       affected.items = affected.items?.filter(line => !remove.has(line)) ?? [];
       if (hadPending) {
-        affected.unpricedItems = affected.unpricedItems?.filter(item => !item.costId || !aliases.includes(item.costId));
+        affected.unpricedItems = affected.unpricedItems?.filter(item => item !== priorPending?.line && (!item.costId || !aliases.includes(item.costId)));
         affected.incomplete = !!affected.unpricedItems?.length;
       }
       if (affected === row) {
         affected.items.push(...priced);
-        if (rejected) {
+        if (rejected || pendingTicket) {
           const pending = affected.unpricedItems ?? [];
           if (pending.length < 30) affected.unpricedItems = [...pending, { costId: id, label, quantity: charges.quantity ?? previous?.line.quantity ?? priorPending?.line.quantity ?? 1 }];
           affected.incomplete = true;

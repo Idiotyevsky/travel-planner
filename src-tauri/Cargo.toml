@@ -1,12 +1,15 @@
 [package]
 name = "shitu"
-version = "0.3.42"
+version = "0.3.62"
 description = "拾途 · 个人 AI 旅行助手"
 edition = "2021"
 
 [lib]
 name = "shitu_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+native-dock-test = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -26,3 +29,5 @@ base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }

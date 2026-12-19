@@ -3,12 +3,14 @@ import { ctripPropertyId, hotelPropertyKey, hotelPropertyName, type HotelBooking
 import { observedHotelRooms } from './hotel-room-evidence';
 import { compareHotelRoomQuotes, hotelSampleQuoteIssue, type HotelRoomQuoteComparison } from './hotel-room-quotes';
 import type { HotelQuery, Source } from './types';
-import { hotelSelectionMatches, occupancyMatches, roomOccupancyKey } from './travel-party';
+import { hotelSelectionMatches, observedStayDates, occupancyMatches, roomOccupancyKey } from './travel-party';
 
 function observedHotelQuery(source: Source): HotelQuery | undefined {
   const context = source.hotelContext;
-  if (source.kind !== 'web' || source.state !== 'read' || !context?.matched) return;
-  const { requested, observed } = context;
+  if (source.kind !== 'web' || source.state !== 'read' || !context || source.engine === '拾途调查助手 (WebView2)') return;
+  const { requested } = context;
+  const observed = observedStayDates(context.observed, source.queriedAt);
+  if (!context.matched && observed === context.observed) return;
   if (ctripPropertyId(source.url) !== requested.propertyId || !validStayDates(requested.checkIn, requested.checkOut)) return;
   if (hotelSelectionMatches(requested, observed)) return requested;
 }

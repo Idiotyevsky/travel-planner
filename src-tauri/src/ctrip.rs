@@ -21,6 +21,18 @@ pub fn is_private_page(url: &Url) -> bool {
     private_host || path.split('/').any(|part| ["login", "logout", "register", "account", "accounts", "member", "members", "order", "orders", "payment", "checkout", "booking", "book", "personal", "passport"].iter().any(|private| part == *private || part.starts_with(&format!("{private}."))))
 }
 
+pub fn transport_search(url: &Url) -> bool {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || is_private_page(url) { return false; }
+    let path = url.path().to_ascii_lowercase();
+    match url.host_str() {
+        Some("trains.ctrip.com") => path == "/trainbooking/search.aspx",
+        Some("flights.ctrip.com") => path.strip_prefix("/online/list/oneway-")
+            .or_else(|| path.strip_prefix("/international/search/oneway-"))
+            .is_some_and(|route| route.len() == 7 && route.as_bytes()[3] == b'-' && route.bytes().enumerate().all(|(i,c)| i == 3 || c.is_ascii_lowercase())),
+        _ => false,
+    }
+}
+
 pub fn uses_session(url: &Url) -> bool {
     session_hotel_url(url).is_some()
 }
@@ -86,10 +98,33 @@ pub async fn open_ctrip_hotel(app: AppHandle, url: String) -> Result<(), String>
     open_session_window(app, Some(target)).await
 }
 
+// Apply the same stay to a planning reader and a manual refresh, including
+// links that already contain different dates or the site's default occupancy.
+pub(crate) fn attach_hotel_query(url: &mut Url, hotel_query: Option<&serde_json::Value>) {
+    if !uses_session(url) { return; }
+    let Some(query) = hotel_query else { return; };
+    let (Some(start), Some(end)) = (query["checkIn"].as_str(), query["checkOut"].as_str()) else { return; };
+    if start.is_empty() || end.is_empty() { return; }
+    let adults = query["adults"].as_u64();
+    let rooms = query["rooms"].as_u64();
+    let preserved: Vec<_> = url.query_pairs().filter(|(k, _)| match k.to_ascii_lowercase().as_str() {
+        "checkin" | "checkout" => false,
+        "adult" | "adults" => adults.is_none(),
+        "crn" => rooms.is_none(),
+        _ => true,
+    }).map(|(k,v)| (k.into_owned(),v.into_owned())).collect();
+    let mut pairs = url.query_pairs_mut();
+    pairs.clear().extend_pairs(preserved).append_pair("checkin", start).append_pair("checkout", end);
+    if let Some(n) = adults { pairs.append_pair("adult", &n.to_string()); }
+    if let Some(n) = rooms { pairs.append_pair("crn", &n.to_string()); }
+}
+
 async fn open_session_window(app: AppHandle, target: Option<Url>) -> Result<(), String> {
+    let title = if target.is_some() { "携程 · 酒店与房型" } else { "携程 · 登录与账号" };
     let state = app.state::<CtripSession>();
     let _guard = state.0.lock().await;
     if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
+        let _ = window.set_title(title);
         if let Some(url) = target { window.navigate(url).map_err(|_| "无法打开携程酒店详情")?; }
         window.show().map_err(|_| "无法显示携程窗口")?;
         window.set_focus().map_err(|_| "无法切换到携程窗口")?;
@@ -99,7 +134,7 @@ async fn open_session_window(app: AppHandle, target: Option<Url>) -> Result<(), 
     fs::create_dir_all(&directory).map_err(|_| "无法保存携程登录资料")?;
     let popup_app = app.clone();
     let window = WebviewWindowBuilder::new(&app, LOGIN_WINDOW, WebviewUrl::External(target.unwrap_or_else(|| Url::parse(HOME).unwrap())))
-        .title("携程 · 请自行登录，完成后关闭窗口即可保留登录状态")
+        .title(title)
         .data_directory(directory).inner_size(1120., 800.).min_inner_size(850., 600.)
         .on_navigation(|url| url.scheme() == "https" && is_ctrip(url) && url.username().is_empty() && url.password().is_none())
         .on_new_window(move |url, _| {
@@ -160,7 +195,23 @@ pub async fn get_ctrip_session(app: AppHandle, check: bool) -> Result<Value, Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transport_profile_only_for_public_search() {
+        for route in ["https://trains.ctrip.com/TrainBooking/Search.aspx?day=2026-12-22", "https://flights.ctrip.com/online/list/oneway-nkg-ckg"] {
+            assert!(transport_search(&Url::parse(route).unwrap()));
+        }
+        for route in ["https://trains.ctrip.com/order", "https://flights.ctrip.com/online/list/oneway-nkg-ckg/checkout", "https://trains.ctrip.com.evil.example/TrainBooking/Search.aspx", "http://trains.ctrip.com/TrainBooking/Search.aspx"] {
+            assert!(!transport_search(&Url::parse(route).unwrap()));
+        }
+    }
     use super::*;
+    #[test]
+    fn query_replaces_stale_dates_and_occupancy_together() {
+        let mut url = Url::parse("https://hotels.ctrip.com/hotels/123.html?checkin=2026-12-20&checkout=2026-12-21&adults=2&crn=3").unwrap();
+        let query = serde_json::json!({"checkIn":"2026-12-22","checkOut":"2026-12-24","adults":1,"rooms":1});
+        attach_hotel_query(&mut url, Some(&query));
+        assert_eq!(url.query(), Some("checkin=2026-12-22&checkout=2026-12-24&adult=1&crn=1"));
+    }
     #[test]
     fn session_is_only_used_for_public_https_hotel_pages() {
         for url in ["https://hotels.ctrip.com/", "https://hotels.ctrip.com/hotels/123.html?checkin=2026-11-06"] { assert!(uses_session(&Url::parse(url).unwrap()), "{url}"); }

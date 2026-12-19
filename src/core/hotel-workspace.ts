@@ -1,16 +1,22 @@
+import {activeClues} from './trip-research';
+import { hotelContextMatches } from './hotel-quotes';
+import { parseAllReadCtripRooms, parseReadCtripRoomPrice, type QuoteStay, type HotelRoomOffer } from './hotel-room-offers';
+export { parseAllReadCtripRooms, parseReadCtripRoomPrice, type HotelRoomOffer };
 import { hotelPreference } from './travel-preferences';
 import { z } from 'zod';
-import { request } from '../platform/bridge';
+import { desktop, request } from '../platform/bridge';
+import { assistantBrowser, readCtripHotelViaAssistant } from './assistant-browser';
 import { mergeEvidenceSources } from './evidence-sources';
 import { factValidity } from './evidence-freshness';
 import { completeHotelCandidatePool } from './hotel-candidate-pool';
 import { hotelGroups, hotelPropertyName, type HotelCandidate } from './hotels';
 import { hotelPublicBody } from './hotel-evidence';
-import { staySegmentKey, type StaySegment } from './lodging';
+import { reconcileStayNights } from './night-coverage';
+import { segmentLodgingLedger, staySegmentKey, type StaySegment } from './lodging';
 import { observedImages } from './media';
 import { nightsBetween } from './dates';
 import { extractSnippetNightlyPrice, rankDiscoveredHotels, type HotelRecallContext } from './research';
-import { hotelSelectionMatches } from './travel-party';
+import { hotelOccupancy, hotelSelectionMatches, observedStayDates } from './travel-party';
 import { hotelPageContextSchema, type SavedTrip, type Source } from './types';
 import { safeUrl } from './validation';
 
@@ -132,63 +138,25 @@ function extractAreaTokens(text: string, city?: string): string[] {
   return [...new Set(parts)];
 }
 
-/** Parse concrete bookable room + selling price from a read Ctrip hotel detail page. */
-export function parseReadCtripRoomPrice(content: string): { roomName: string; price: number } | null {
-  const lines = content
-    .split(/\n+/)
-    .map(l => l.trim())
-    .filter(Boolean);
-  const stopIdx = lines.findIndex(l => /^(?:真实住客点评|酒店政策|附近的酒店|查看过的酒店|点评\s*\()/.test(l));
-  const scanLines = stopIdx > 0 ? lines.slice(0, stopIdx) : lines.slice(0, 120);
-
-  const genericRoomTab = /^(?:大床房|双床房|单人房|双人房|家庭房|套房|标准间|全部房型)$/;
-  const roomLineRe = /(?:大床房|双床房|单人房|双人房|家庭房|套房|标准间|亲子房|影音房|景观房|榻榻米房|床位)/;
-  const offers: Array<{ roomName: string; price: number }> = [];
-
-  for (let i = 0; i < scanLines.length; i++) {
-    const line = scanLines[i];
-    if (line.length < 3 || line.length > 48) continue;
-    if (genericRoomTab.test(line) || !roomLineRe.test(line)) continue;
-    if (/点评|评价|政策|押金|早餐费|收费|分钟|公里|距/.test(line)) continue;
-
-    // Look ahead up to 6 lines for Ctrip room prices before the next room row.
-    const foundAmounts: number[] = [];
-    for (let j = i + 1; j < Math.min(i + 7, scanLines.length); j++) {
-      const next = scanLines[j];
-      if (j > i + 1 && !genericRoomTab.test(next) && roomLineRe.test(next) && next.length <= 48) break;
-      if (/押金|订金|钟点|小时/.test(next)) continue;
-      for (const m of next.matchAll(/[¥￥]\s*(\d{2,5}(?:\.\d+)?)|(?:每晚|均价|房费)\s*(\d{2,5})\s*元/g)) {
-        const val = Math.round(Number(m[1] || m[2]));
-        if (val >= 40 && val <= 6000) foundAmounts.push(val);
-      }
-      if (/预订|订完|满房/.test(next) && foundAmounts.length > 0) break;
-    }
-
-    if (foundAmounts.length === 1) {
-      offers.push({ roomName: line, price: foundAmounts[0] });
-    } else if (foundAmounts.length >= 2) {
-      // Ctrip logged-in pages list strikethrough original price followed by actual selling price (e.g. ¥158 then ¥85).
-      const price = foundAmounts[0] > foundAmounts[1] && foundAmounts[1] >= foundAmounts[0] * 0.3
-        ? foundAmounts[1]
-        : Math.min(...foundAmounts);
-      offers.push({ roomName: line, price });
-    }
-  }
-
-  if (!offers.length) return null;
-  offers.sort((a, b) => a.price - b.price);
-  return offers[0];
+function matchesStay(source: Source, trip: SavedTrip, segment?: StaySegment) {
+  const propertyId = extractCtripHotelId(source.url);
+  return !!propertyId && hotelContextMatches(source, {
+    propertyId,
+    checkIn: segment?.checkIn || trip.draft.startDate,
+    checkOut: segment?.checkOut || trip.draft.endDate,
+    ...hotelOccupancy(trip.draft),
+  });
 }
 
-function parseSourceMetadata(source: Source) {
+function parseSourceMetadata(source: Source, stay: QuoteStay, matched: boolean) {
   const body = source.state === 'read' && source.content ? hotelPublicBody(source) : '';
   const text = `${source.excerpt || ''} ${body}`.replace(/\s+/g, ' ');
   const ratingMatch = /(?:超棒|很好|棒|评分)?\s*([345]\.\d)\s*(?:\/\s*5|分|\s+(?:大床|双床|含早|免费|条))/.exec(text);
   const yearMatch = /(20[12]\d年(?:开业|装修))/.exec(text);
   const quoteMatch = /[“"]([^”"]{6,36})[”"]/.exec(text);
   const roomMatch = /([^\s·•]{2,18}(?:大床房|双床房|双人房|套房|家庭房|景观房|江河景房|影音房|高级房|标准房|豪华房))/.exec(text);
-  const freeCancel = /免费取消/.test(text);
-  const breakfast = /含早餐|自助早餐|双早/.test(text);
+  let freeCancel = !body && /免费取消/.test(text) && !/不可免费取消|不支持免费取消/.test(text);
+  let breakfast = !body && /含早餐|自助早餐|双早/.test(text) && !/不含早/.test(text);
 
   let nightlyPrice: number | null = null;
   let priceType: 'page' | 'estimate' | 'unknown' = 'unknown';
@@ -196,11 +164,13 @@ function parseSourceMetadata(source: Source) {
   let roomName = roomMatch?.[1] || '标准大床 / 双床房';
 
   if (body) {
-    const readOffer = parseReadCtripRoomPrice(body);
+    const readOffer = parseAllReadCtripRooms(body, stay)[0];
     if (readOffer) {
       nightlyPrice = readOffer.price;
-      roomName = readOffer.roomName;
-      if (source.hotelContext?.matched) {
+      roomName = readOffer.name;
+      freeCancel = Boolean(readOffer.freeCancel);
+      breakfast = Boolean(readOffer.breakfast && !/无早|不含/.test(readOffer.breakfast));
+      if (matched) {
         priceType = 'page';
         priceSourceLabel = '携程实价';
       } else {
@@ -210,7 +180,7 @@ function parseSourceMetadata(source: Source) {
     }
   }
 
-  if (nightlyPrice == null) {
+  if (nightlyPrice == null && !body && source.state === 'discovered' && !/售罄|售完|订完|满房|无房|总价|合计|总计/.test(text)) {
     const snippetPrice = extractSnippetNightlyPrice(`${source.title || ''} ${source.excerpt || ''}`);
     if (snippetPrice != null) {
       nightlyPrice = snippetPrice;
@@ -248,7 +218,7 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
 
   const computeFit = (price: number | null): 'fit' | 'over' | undefined => {
     if (price == null || !targetNightly || targetNightly <= 0) return undefined;
-    return price <= targetNightly * 1.15 ? 'fit' : 'over';
+    return price <= targetNightly ? 'fit' : 'over';
   };
 
   const itemsByKey = new Map<string, WorkspaceHotelItem>();
@@ -263,7 +233,9 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
       const prev = itemsByKey.get(existingKey)!;
       const takeIncomingPrice =
         item.nightlyPrice != null &&
-        (prev.nightlyPrice == null || priceRank(item.priceType) > priceRank(prev.priceType));
+        !prev.booked && (!prev.selected || (item.priceType === 'page' && item.nightlyPrice === prev.nightlyPrice && item.roomName === prev.roomName)) &&
+        (prev.nightlyPrice == null || priceRank(item.priceType) > priceRank(prev.priceType) ||
+          (item.priceType === 'page' && !prev.sourceId));
       const nextNightly = takeIncomingPrice ? item.nightlyPrice : prev.nightlyPrice;
       const nextTotal = takeIncomingPrice
         ? item.totalPrice ?? (item.nightlyPrice != null ? item.nightlyPrice * nights * rooms : null)
@@ -285,9 +257,10 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
         budgetFit: computeFit(nextNightly),
         rating: prev.rating || item.rating,
         yearTag: prev.yearTag || item.yearTag,
-        freeCancel: prev.freeCancel || item.freeCancel,
-        breakfast: prev.breakfast || item.breakfast,
-        snippet: prev.snippet || item.snippet,
+        freeCancel: takeIncomingPrice ? item.freeCancel : prev.freeCancel,
+        breakfast: takeIncomingPrice ? item.breakfast : prev.breakfast,
+        sourceId: takeIncomingPrice ? item.sourceId : prev.sourceId,
+        snippet: takeIncomingPrice ? item.snippet : prev.snippet,
         areaMatched: prev.areaMatched || item.areaMatched,
         url: prev.url !== 'https://hotels.ctrip.com/' ? prev.url : item.url,
         selected: prev.selected || item.selected,
@@ -341,7 +314,7 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
       roomName: chosen.option.name || '标准房型',
       nightlyPrice,
       totalPrice,
-      priceType: chosen.option.priceType,
+      priceType: nightlyPrice == null ? 'unknown' : 'estimate',
       url,
       freeCancel: /免费取消/.test(chosen.option.cancellation || ''),
       breakfast: chosen.option.comparison?.breakfast === 'included',
@@ -355,7 +328,12 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
   }
 
   // 2. Real hotels discovered in trip.sources (Ctrip hotel detail / dianping pages)
-  for (const source of trip.sources || []) {
+  const seenReads = new Set<string>();
+  const recentSources = [...(trip.sources ?? [])].sort((a,b) =>
+    Number(matchesStay(b, trip, activeSegment)) - Number(matchesStay(a, trip, activeSegment))
+    || Number(b.state === 'read') - Number(a.state === 'read')
+    || b.queriedAt.localeCompare(a.queriedAt));
+  for (const source of recentSources) {
     const url = source.url || '';
     const ctripId = extractCtripHotelId(url);
     if (!ctripId) continue;
@@ -366,7 +344,9 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
     if (targetCity && targetCity.length >= 2 && !haystack.includes(targetCity) && !areaTokens.some(t => haystack.includes(t))) {
       continue;
     }
-    const meta = parseSourceMetadata(source);
+    if (seenReads.has(ctripId)) continue;
+    if (source.state === 'read' && source.content) seenReads.add(ctripId);
+    const meta = parseSourceMetadata(source, { nights, rooms }, matchesStay(source, trip, activeSegment));
     const areaMatched = areaTokens.some(token => haystack.includes(token));
     registerItem({
       id: `source-${ctripId}`,
@@ -394,11 +374,13 @@ export function discoverWorkspaceHotels(trip: SavedTrip, segmentKey?: string): W
     if (a.selected !== b.selected) return a.selected ? -1 : 1;
     const aDistant = !wantsTransitHub && !a.areaMatched && /机场|航站楼|动车站|高铁站|火车站/.test(a.name) ? 1 : 0;
     const bDistant = !wantsTransitHub && !b.areaMatched && /机场|航站楼|动车站|高铁站|火车站/.test(b.name) ? 1 : 0;
-    if (aDistant !== bDistant) return aDistant - bDistant;
-    if (a.areaMatched !== b.areaMatched) return a.areaMatched ? -1 : 1;
+
     const aFit = a.budgetFit === 'fit' ? 2 : a.budgetFit === 'over' ? 0 : 1;
     const bFit = b.budgetFit === 'fit' ? 2 : b.budgetFit === 'over' ? 0 : 1;
     if (aFit !== bFit) return bFit - aFit;
+    if (aDistant !== bDistant) return aDistant - bDistant;
+    if (aFit === 0 && a.nightlyPrice !== b.nightlyPrice) return (a.nightlyPrice ?? Infinity) - (b.nightlyPrice ?? Infinity);
+    if (a.areaMatched !== b.areaMatched) return a.areaMatched ? -1 : 1;
     const aPriceScore = priceRank(a.priceType);
     const bPriceScore = priceRank(b.priceType);
     if (aPriceScore !== bPriceScore) return bPriceScore - aPriceScore;
@@ -423,7 +405,7 @@ export async function fetchAmapHotelRefPrices(
   const targets = hotelNames.slice(0, 8);
   const batchSize = 3;
   for (let i = 0; i < targets.length; i += batchSize) {
-    if (signal.aborted) break;
+    signal.throwIfAborted();
     const batch = targets.slice(i, i + batchSize);
     await Promise.all(
       batch.map(async name => {
@@ -583,6 +565,7 @@ export function applyUserHotelSelection(trip: SavedTrip, input: UserHotelSelecti
     const idx = segIdx >= 0 ? segIdx : 0;
     next.plan.stay.segments[idx] = {
       ...next.plan.stay.segments[idx],
+      selectionPending: undefined,
       bookingId: resolvedBooking.id,
       optionIndex: chosenOptionIndex,
     };
@@ -603,6 +586,7 @@ export function applyUserHotelSelection(trip: SavedTrip, input: UserHotelSelecti
         basis: '用户选定登记',
       }];
       lodgingRow.unpricedItems = [];
+      lodgingRow.incomplete = false;
     } else {
       next.plan.budget.push({
         category: '住宿',
@@ -616,6 +600,22 @@ export function applyUserHotelSelection(trip: SavedTrip, input: UserHotelSelecti
           basis: '用户选定登记',
         }],
       });
+    }
+  }
+
+  if (activeSegment) {
+    reconcileStayNights(next.plan, next.draft);
+    for (const night of next.plan.nightAssignments ?? []) {
+      if (night.kind === 'hotel' && night.date >= checkIn && night.date < checkOut) {
+        night.bookingId = resolvedBooking.id;
+        night.city = activeSegment.city;
+      }
+    }
+    const ledger = segmentLodgingLedger(next.plan, next.draft);
+    const row = next.plan.budget.find(row => /住宿|酒店|lodging/i.test(row.category));
+    if (row && segments.length > 1) {
+      const { knownAmount, ...charges } = ledger;
+      Object.assign(row, charges, { note: '分段住宿 · 已估部分 ¥' + knownAmount });
     }
   }
 
@@ -660,7 +660,9 @@ export async function searchHotelsForTrip(
   verified: number;
   pricedCount: number;
 }> {
-  const { segmentKey, signal, onProgress } = options;
+  const { segmentKey, onProgress } = options;
+  let signal = options.signal;
+  let owner: AbortSignal | undefined;
   const targetCount = Math.max(2, Math.min(6, options.targetCount ?? 4));
   const segments = trip.plan.stay.segments || [];
   const activeSegment =
@@ -715,6 +717,7 @@ export async function searchHotelsForTrip(
     }),
   );
 
+  signal.throwIfAborted();
   for (const list of searchResults) {
     for (const item of list) {
       const url = safeUrl(item.url);
@@ -748,6 +751,7 @@ export async function searchHotelsForTrip(
     preferredArea: stayArea,
     mustVisit: trip.draft.mustVisit,
     nightlyBudget,
+    community: activeClues(trip.draft,city).filter(r=>r.topic==='stay'),
     hotelPreference: hotelPreference(trip.draft),
   };
 
@@ -758,9 +762,8 @@ export async function searchHotelsForTrip(
         s =>
           s.state === 'read' &&
           factValidity(s, 'price').fresh &&
-          s.hotelContext?.matched &&
-          s.hotelContext.requested.checkIn === checkIn &&
-          s.hotelContext.requested.checkOut === checkOut,
+          matchesStay(s, trip, activeSegment) &&
+          Boolean(parseReadCtripRoomPrice(hotelPublicBody(s), { nights, rooms })),
       )
       .map(s => extractCtripHotelId(s.url))
       .filter((id): id is string => Boolean(id)),
@@ -781,91 +784,96 @@ export async function searchHotelsForTrip(
   let verified = 0;
   let pricedCount = 0;
 
-  for (let i = 0; i < shortlist.length; i++) {
-    if (signal.aborted) break;
-    const lead = shortlist[i];
-    const propId = extractCtripHotelId(lead.url);
-    if (!propId) continue;
-    const cleanName = cleanSourceHotelName(lead) || lead.title;
-
-    onProgress?.({
-      stage: 'verify',
-      message: `第 2 步：已召回 ${ranked.length} 家，正在携程核对目标日期实价 (${i + 1}/${shortlist.length})：${cleanName}`,
-      recalledCount: ranked.length,
-      verifiedCount: verified,
-      totalToVerify: shortlist.length,
+  if (desktop) {
+    const stayNightsCount = Math.max(1, nightsBetween(checkIn, checkOut));
+    owner = assistantBrowser.startSession({
+      taskTitle: `正在核实${city}的住宿报价`,
+      taskSubtitle: `${checkIn} 入住 · ${stayNightsCount}晚 · ${adults}人 · ${rooms}间`,
+      total: shortlist.length,
     });
+    signal = AbortSignal.any([signal, owner]);
+  }
 
-    const hasValidDates = /^\d{4}-\d{2}-\d{2}$/.test(checkIn) && /^\d{4}-\d{2}-\d{2}$/.test(checkOut) && checkOut > checkIn;
-    const datedUrlObj = new URL(`https://hotels.ctrip.com/hotels/${propId}.html`);
-    if (hasValidDates) {
-      datedUrlObj.searchParams.set('checkin', checkIn);
-      datedUrlObj.searchParams.set('checkout', checkOut);
-      datedUrlObj.searchParams.set('adult', String(adults));
-      datedUrlObj.searchParams.set('crn', String(rooms));
-    }
-    const datedUrl = datedUrlObj.toString();
-    const hotelQuery = hasValidDates
-      ? { propertyId: propId, checkIn, checkOut, adults, rooms }
-      : undefined;
+  try {
+    for (let i = 0; i < shortlist.length; i++) {
+      signal.throwIfAborted();
+      const lead = shortlist[i];
+      const propId = extractCtripHotelId(lead.url);
+      if (!propId) continue;
+      const cleanName = cleanSourceHotelName(lead) || lead.title;
 
-    try {
-      const rawPage = await request(
-        'read_page',
-        hotelQuery ? { url: datedUrl, hotelQuery } : { url: datedUrl },
-        signal,
-      );
-      const page = z.object({
-        title: z.string().default(''),
-        url: z.string().optional(),
-        content: z.string().default(''),
-        engine: z.string().default('网页正文读取'),
-        blocked: z.boolean().default(false),
-        notice: z.string().optional(),
-        images: z.unknown().optional(),
-        hotelSelection: hotelPageContextSchema.shape.observed.optional(),
-      }).parse(rawPage);
-
-      const observed = page.hotelSelection || {};
-      const hotelContext = hotelQuery
-        ? { requested: hotelQuery, observed, matched: hotelSelectionMatches(hotelQuery, observed) }
-        : undefined;
-      const finalUrl = safeUrl(page.url || datedUrl) || datedUrl;
-      const isBlocked = page.blocked || (page.content.length < 2200 && /登录|登入|login|sign in/i.test(page.title));
-      const relevant = page.content
-        .split(/\n+/)
-        .map(line => line.trim())
-        .filter(line => line.length > 10 && /房型|大床|双床|取消|入住|[¥￥]|点评/.test(line));
-
-      const readSource: Source = {
-        id: nextId(),
-        title: page.title || lead.title,
-        url: isBlocked ? datedUrl : finalUrl,
-        excerpt: (relevant.slice(0, 5).join('\n') || lead.excerpt || page.content).slice(0, 700),
-        content: page.content.slice(0, 30000),
-        kind: 'web',
-        state: isBlocked ? 'blocked' : 'read',
-        engine: page.engine,
-        hotelContext,
-        images: isBlocked ? [] : observedImages(page.images),
-        queriedAt: new Date().toISOString(),
-      };
-      verifiedSources.push(readSource);
-
-      if (!isBlocked && page.content.length > 0) {
-        verified += 1;
-        if (parseReadCtripRoomPrice(hotelPublicBody(readSource))) {
-          pricedCount += 1;
-        }
+      if (desktop) {
+        assistantBrowser.setProgress(i + 1, shortlist.length, `正在核实${city}住宿：${cleanName}`);
       }
-    } catch {
-      // Keep continuing through remaining shortlisted hotels
+
+      onProgress?.({
+        stage: 'verify',
+        message: `第 2 步：已召回 ${ranked.length} 家，正在携程核对目标日期实价 (${i + 1}/${shortlist.length})：${cleanName}`,
+        recalledCount: ranked.length,
+        verifiedCount: verified,
+        totalToVerify: shortlist.length,
+      });
+
+      const hasValidDates = /^\d{4}-\d{2}-\d{2}$/.test(checkIn) && /^\d{4}-\d{2}-\d{2}$/.test(checkOut) && checkOut > checkIn;
+      const datedUrlObj = new URL(`https://hotels.ctrip.com/hotels/${propId}.html`);
+      if (hasValidDates) {
+        datedUrlObj.searchParams.set('checkin', checkIn);
+        datedUrlObj.searchParams.set('checkout', checkOut);
+        datedUrlObj.searchParams.set('adult', String(adults));
+        datedUrlObj.searchParams.set('crn', String(rooms));
+      }
+      const datedUrl = datedUrlObj.toString();
+      const hotelQuery = hasValidDates
+        ? { propertyId: propId, checkIn, checkOut, ...hotelOccupancy(trip.draft) }
+        : undefined;
+
+      try {
+        const page = await readHotelPageForWorkspace(datedUrl, hotelQuery, signal, cleanName);
+
+        const observed = observedStayDates(page.hotelSelection || {});
+        const hotelContext = hotelQuery
+          ? { requested: hotelQuery, observed, matched: hotelSelectionMatches(hotelQuery, observed) }
+          : undefined;
+        const finalUrl = safeUrl(page.url || datedUrl) || datedUrl;
+        const isBlocked = page.blocked || (page.content.length < 2200 && /登录|登入|login|sign in/i.test(page.title));
+        const relevant = page.content
+          .split(/\n+/)
+          .map(line => line.trim())
+          .filter(line => line.length > 10 && /房型|大床|双床|取消|入住|[¥￥]|点评/.test(line));
+
+        const readSource: Source = {
+          id: nextId(),
+          title: page.title || lead.title,
+          url: isBlocked ? datedUrl : finalUrl,
+          excerpt: (relevant.slice(0, 5).join('\n') || lead.excerpt || page.content).slice(0, 700),
+          content: page.content.slice(0, 30000),
+          kind: 'web',
+          state: isBlocked ? 'blocked' : 'read',
+          engine: page.engine,
+          hotelContext,
+          images: isBlocked ? [] : observedImages(page.images),
+          queriedAt: new Date().toISOString(),
+        };
+        verifiedSources.push(readSource);
+
+        if (!isBlocked && page.content.length > 0) {
+          verified += 1;
+          if (matchesStay(readSource, trip, activeSegment) && parseReadCtripRoomPrice(hotelPublicBody(readSource), { nights, rooms })) {
+            pricedCount += 1;
+          }
+        }
+      } catch (err) {
+        if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+        // Keep continuing through remaining shortlisted hotels
+      }
     }
+  } finally {
+    if (owner) assistantBrowser.finishSession(true, owner);
   }
 
   onProgress?.({
     stage: 'done',
-    message: `已召回 ${ranked.length} 家候选，完成 ${verified} 家目标日期核价（${pricedCount} 家获取实时房型报价）`,
+    message: `已召回 ${ranked.length} 家候选，读取 ${verified} 家详情（${pricedCount} 家报价符合入住条件）`,
     recalledCount: ranked.length,
     verifiedCount: verified,
     totalToVerify: shortlist.length,
@@ -939,16 +947,6 @@ export function applySearchedHotelsToTrip(trip: SavedTrip, incomingSources: Sour
 }
 
 
-export type HotelRoomOffer = {
-  name: string;
-  bedInfo?: string;
-  price: number;
-  originalPrice?: number;
-  stockHint?: string;
-  breakfast?: string;
-  freeCancel?: boolean;
-};
-
 export type HotelReviewTag = {
   label: string;
   count?: number;
@@ -974,83 +972,6 @@ export type HotelDossier = {
   };
 };
 
-/** Parse ALL concrete bookable room offers from a read Ctrip hotel page. */
-export function parseAllReadCtripRooms(content: string): HotelRoomOffer[] {
-  const lines = content
-    .split(/\n+/)
-    .map(l => l.trim())
-    .filter(Boolean);
-  const stopIdx = lines.findIndex(l => /^(?:真实住客点评|酒店政策|附近的酒店|查看过的酒店|点评\s*\()/.test(l));
-  const scanLines = stopIdx > 0 ? lines.slice(0, stopIdx) : lines.slice(0, 140);
-
-  const genericRoomTab = /^(?:大床房|双床房|单人房|双人房|家庭房|套房|标准间|全部房型)$/;
-  const roomLineRe = /(?:大床房|双床房|单人房|双人房|家庭房|套房|标准间|亲子房|影音房|景观房|榻榻米房|床位)/;
-  const seen = new Set<string>();
-  const offers: HotelRoomOffer[] = [];
-
-  for (let i = 0; i < scanLines.length; i++) {
-    const line = scanLines[i];
-    if (line.length < 3 || line.length > 52) continue;
-    if (genericRoomTab.test(line) || !roomLineRe.test(line)) continue;
-    if (/点评|评价|政策|押金|早餐费|收费|分钟|公里|距/.test(line)) continue;
-
-    const foundAmounts: number[] = [];
-    const metaBits: string[] = [];
-    let stockHint: string | undefined;
-    let breakfast: string | undefined;
-    let freeCancel = false;
-
-    for (let j = i + 1; j < Math.min(i + 12, scanLines.length); j++) {
-      const next = scanLines[j];
-      if (j > i + 1 && !genericRoomTab.test(next) && roomLineRe.test(next) && next.length <= 52) break;
-      if (/押金|订金|钟点|小时/.test(next)) continue;
-      if (/\d张\d(?:\.\d+)?米|\d+(?:-\d+)?㎡|\d人入住|\d+(?:-\d+)?层|有窗|无窗|部分有窗/.test(next) && next.length <= 36) {
-        metaBits.push(next);
-      }
-      if (/仅剩\d+间/.test(next)) stockHint = next.match(/仅剩\d+间/)?.[0];
-      if (/含双早|含单早|含早餐|无早餐|无早|不含早/.test(next)) {
-        breakfast = next.match(/含双早|含单早|含早餐|无早餐|无早|不含早/)?.[0];
-      }
-      if (/免费取消/.test(next)) freeCancel = true;
-
-      for (const m of next.matchAll(/[¥￥]\s*(\d{2,5}(?:\.\d+)?)|(?:每晚|均价|房费)\s*(\d{2,5})\s*元/g)) {
-        const val = Math.round(Number(m[1] || m[2]));
-        if (val >= 40 && val <= 6000) foundAmounts.push(val);
-      }
-      if (/预订|订完|满房/.test(next) && foundAmounts.length > 0) break;
-    }
-
-    if (!foundAmounts.length) continue;
-    let price = foundAmounts[0];
-    let originalPrice: number | undefined;
-    if (foundAmounts.length >= 2) {
-      if (foundAmounts[0] > foundAmounts[1] && foundAmounts[1] >= foundAmounts[0] * 0.3) {
-        originalPrice = foundAmounts[0];
-        price = foundAmounts[1];
-      } else {
-        price = Math.min(...foundAmounts);
-      }
-    }
-
-    const dedupeKey = `${line}:${price}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    offers.push({
-      name: line,
-      bedInfo: metaBits.length ? [...new Set(metaBits)].slice(0, 3).join(' · ') : undefined,
-      price,
-      originalPrice,
-      stockHint,
-      breakfast,
-      freeCancel,
-    });
-    if (offers.length >= 8) break;
-  }
-
-  return offers.sort((a, b) => a.price - b.price);
-}
-
 const KNOWN_FACILITIES = [
   '免费行李寄存', '智能马桶', '智能客控', '自助入住', '洗衣房', '干衣机', '电梯',
   '免费停车场', '充电桩', '健身室', '茶室', '露台', '咖啡厅', '家庭影院',
@@ -1064,31 +985,36 @@ const GOOD_TAG_RE = /推荐|方便|便利|干净|不错|很棒|性价比|热情|
  * Extract a rich, structured hotel dossier (rooms, prices, amenities, address,
  * real Ctrip guest review tags & comments, and candid cautions) from saved trip sources.
  */
-export function extractHotelDossier(trip: SavedTrip, item: WorkspaceHotelItem): HotelDossier {
+export function extractHotelDossier(trip: SavedTrip, item: WorkspaceHotelItem, segmentKey?: string): HotelDossier {
+  const segments = trip.plan.stay.segments ?? [];
+  const segment = segments.find(seg => staySegmentKey(seg) === segmentKey) ?? segments[0];
   const nameKey = normalizeNameKey(item.name);
   const matchedSources = (trip.sources || []).filter(s => {
     if (s.kind !== 'web') return false;
     const id = extractCtripHotelId(s.url);
-    if (item.ctripId && id === item.ctripId) return true;
+    if (item.ctripId && id) return id === item.ctripId;
     const cleaned = cleanSourceHotelName(s);
     return Boolean(cleaned && normalizeNameKey(cleaned) === nameKey);
   });
 
   // Sort read + matched-date sources first, then newest read, then discovered
   const sortedSources = [...matchedSources].sort((a, b) => {
-    const aScore = (a.state === 'read' ? 4 : 0) + (a.hotelContext?.matched ? 2 : 0);
-    const bScore = (b.state === 'read' ? 4 : 0) + (b.hotelContext?.matched ? 2 : 0);
+    const aScore = (a.state === 'read' ? 4 : 0) + (matchesStay(a, trip, segment) ? 2 : 0);
+    const bScore = (b.state === 'read' ? 4 : 0) + (matchesStay(b, trip, segment) ? 2 : 0);
     if (aScore !== bScore) return bScore - aScore;
     return b.queriedAt.localeCompare(a.queriedAt);
   });
 
   const primaryRead = sortedSources.find(s => s.state === 'read' && Boolean(s.content));
   const body = primaryRead ? hotelPublicBody(primaryRead) : '';
-  const combinedText = sortedSources.map(s => `${s.excerpt || ''}\n${s.state === 'read' ? hotelPublicBody(s) : ''}`).join('\n');
+  const combinedText = primaryRead ? [body, primaryRead.excerpt].join("\n") : sortedSources.map(s => `${s.excerpt || ''}\n${s.state === 'read' ? hotelPublicBody(s) : ''}`).join('\n');
 
   // 1. Rooms
-  const rooms = body ? parseAllReadCtripRooms(body) : [];
-  if (!rooms.length && item.candidate) {
+  const rooms = body ? parseAllReadCtripRooms(body, {
+    nights: stayNights(segment) ?? trip.plan.stay.nights ?? 1,
+    rooms: hotelOccupancy(trip.draft).rooms,
+  }) : [];
+  if (!body && !rooms.length && item.candidate) {
     for (const opt of item.candidate.booking.options) {
       if (opt.price != null) {
         rooms.push({
@@ -1110,10 +1036,13 @@ export function extractHotelDossier(trip: SavedTrip, item: WorkspaceHotelItem): 
 
   // 3. Policies
   const checkInMatch = /(\d{1,2}:\d{2}后入住[^\n。；]{0,30})/.exec(combinedText);
+  const checkTimes = [/入住时间[：:\s]*(\d{1,2}:\d{2}后)/, /退房时间[：:\s]*(\d{1,2}:\d{2}前)/]
+    .map((pattern, i) => { const value = combinedText.match(pattern)?.[1]; return value && value + (i ? '退房' : '入住'); })
+    .filter(Boolean).join(' · ');
   const cancelMatch = /((?:入住当天|入住前|订单确认后)[^\n。；]{2,26}(?:免费取消|不可取消))/.exec(combinedText);
   const cancellation =
-    item.candidate?.option.cancellation ||
-    cancelMatch?.[1]?.trim() ||
+    rooms[0]?.cancellation ||
+    (body ? cancelMatch?.[1]?.trim() : item.candidate?.option.cancellation) ||
     (item.freeCancel ? '部分房型支持免费取消（具体截止时间以携程预订页为准）' : undefined);
 
   // 4. Facilities
@@ -1167,11 +1096,18 @@ export function extractHotelDossier(trip: SavedTrip, item: WorkspaceHotelItem): 
     if (re.test(combinedText)) cautions.push(tip);
   }
 
+  const deposit = body.match(/押金收取方式[：:\s]*固定收取[¥￥]\s*[\d,.]+/);
+  if (deposit) cautions.push(deposit[0].replace(/\s+/g, ''));
+  if (body.includes('酒店不提供早餐')) cautions.push('酒店不提供早餐');
+  const age = body.match(/仅限\d{1,2}[-至]\d{1,2}岁的客人办理入住/);
+  if (age) cautions.push(age[0]);
+  const contact = body.match(/提前\d+天通过电话联系酒店确认/);
+  if (contact) cautions.push('预订后需' + contact[0]);
   const dateContext = primaryRead?.hotelContext
     ? {
         checkIn: primaryRead.hotelContext.requested.checkIn,
         checkOut: primaryRead.hotelContext.requested.checkOut,
-        matched: primaryRead.hotelContext.matched,
+        matched: rooms.length > 0 && matchesStay(primaryRead, trip, segment),
         queriedAt: primaryRead.queriedAt,
       }
     : undefined;
@@ -1180,7 +1116,7 @@ export function extractHotelDossier(trip: SavedTrip, item: WorkspaceHotelItem): 
     hasReadDetail: Boolean(primaryRead),
     sourceIds: sortedSources.map(s => s.id),
     address,
-    checkInOut: checkInMatch?.[1]?.trim(),
+    checkInOut: checkTimes || checkInMatch?.[1]?.trim(),
     cancellation,
     rooms,
     facilities,
@@ -1221,25 +1157,27 @@ export async function verifySingleHotel(
     datedUrlObj.searchParams.set('crn', String(rooms));
   }
   const datedUrl = datedUrlObj.toString();
-  const hotelQuery = hasValidDates ? { propertyId: propId, checkIn, checkOut, adults, rooms } : undefined;
+  const hotelQuery = hasValidDates ? { propertyId: propId, checkIn, checkOut, ...hotelOccupancy(trip.draft) } : undefined;
 
-  const rawPage = await request(
-    'read_page',
-    hotelQuery ? { url: datedUrl, hotelQuery } : { url: datedUrl },
-    options.signal,
-  );
-  const page = z.object({
-    title: z.string().default(''),
-    url: z.string().optional(),
-    content: z.string().default(''),
-    engine: z.string().default('网页正文读取'),
-    blocked: z.boolean().default(false),
-    notice: z.string().optional(),
-    images: z.unknown().optional(),
-    hotelSelection: hotelPageContextSchema.shape.observed.optional(),
-  }).parse(rawPage);
+  let owner: AbortSignal | undefined;
+  if (desktop) {
+    const nights = Math.max(1, nightsBetween(checkIn, checkOut));
+    owner = assistantBrowser.startSession({
+      taskTitle: `正在核实「${item.name}」实价`,
+      taskSubtitle: hasValidDates ? `${checkIn} 入住 · ${nights}晚 · ${adults}人 · ${rooms}间` : '核实携程房型与报价',
+      total: 1,
+    });
+    assistantBrowser.setProgress(1, 1);
+  }
 
-  const observed = page.hotelSelection || {};
+  let page;
+  try {
+    page = await readHotelPageForWorkspace(datedUrl, hotelQuery, owner ? AbortSignal.any([options.signal, owner]) : options.signal, item.name);
+  } finally {
+    if (owner) assistantBrowser.finishSession(true, owner);
+  }
+
+  const observed = observedStayDates(page.hotelSelection || {});
   const hotelContext = hotelQuery
     ? { requested: hotelQuery, observed, matched: hotelSelectionMatches(hotelQuery, observed) }
     : undefined;
@@ -1267,4 +1205,53 @@ export async function verifySingleHotel(
     images: observedImages(page.images),
     queriedAt: new Date().toISOString(),
   };
+}
+
+async function readHotelPageForWorkspace(
+  datedUrl: string,
+  hotelQuery: { propertyId: string; checkIn: string; checkOut: string; adults: number; rooms: number } | undefined,
+  signal: AbortSignal,
+  label: string,
+) {
+  if (desktop) {
+    const snapshot = await readCtripHotelViaAssistant(
+      datedUrl,
+      hotelQuery || {},
+      signal,
+      label,
+    );
+    signal.throwIfAborted();
+    if (!snapshot.url || !/^https:\/\/hotels\.ctrip\.com\/hotels\/\d+\.html(?:[?#]|$)/i.test(snapshot.url)
+        || extractCtripHotelId(snapshot.url) !== extractCtripHotelId(datedUrl)) {
+      throw new Error('当前页面与目标酒店不符，未采用该报价');
+    }
+    const controls = hotelPageContextSchema.shape.observed.safeParse(snapshot.hotelSelection);
+    const observed = controls.success ? controls.data : {};
+    return {
+      title: snapshot.title || '',
+      url: snapshot.url || datedUrl,
+      content: snapshot.text || '',
+      engine: '拾途调查助手 (WebView2 控件核对)',
+      blocked: Boolean(snapshot.needsTakeover),
+      notice: snapshot.takeoverReason || undefined,
+      images: snapshot.images || [],
+      hotelSelection: observed,
+    };
+  }
+
+  const rawPage = await request(
+    'read_page',
+    hotelQuery ? { url: datedUrl, hotelQuery } : { url: datedUrl },
+    signal,
+  );
+  return z.object({
+    title: z.string().default(''),
+    url: z.string().optional(),
+    content: z.string().default(''),
+    engine: z.string().default('网页正文读取'),
+    blocked: z.boolean().default(false),
+    notice: z.string().optional(),
+    images: z.unknown().optional(),
+    hotelSelection: hotelPageContextSchema.shape.observed.optional(),
+  }).parse(rawPage);
 }

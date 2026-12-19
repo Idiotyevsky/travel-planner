@@ -23,16 +23,37 @@ function bridgeError(value: unknown): Error {
     typeof data.code === 'string' ? { code: data.code, retryable: data.retryable === true, scope: data.scope } : {},
     data.dispatchState === 'not_admitted' ? { dispatchState: data.dispatchState } : {});
 }
+/** Replace any lone UTF-16 surrogates (e.g. from `.slice()` cutting an emoji in half) so Rust `serde_json` never throws `unexpected end of hex escape`. */
+export function sanitizeWellFormedString(value: string): string {
+  const fn = (value as string & { toWellFormed?: () => string }).toWellFormed;
+  if (typeof fn === 'function') return fn.call(value);
+  return value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+}
+
+export function sanitizeWellFormedValue<T>(value: T): T {
+  if (typeof value === 'string') return sanitizeWellFormedString(value) as T;
+  if (Array.isArray(value)) return value.map(item => sanitizeWellFormedValue(item)) as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (item !== undefined) out[key] = sanitizeWellFormedValue(item);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function bridge<T>(command: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
+  const safeArgs = sanitizeWellFormedValue(args);
   if (desktop) {
     let response: T;
-    try { response = await invoke<T>(command, args); }
+    try { response = await invoke<T>(command, safeArgs); }
     catch (error) { throw bridgeError(error); }
     signal?.throwIfAborted();
     return response;
   }
-  const response = await fetch(`/__bridge/${command}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args), signal });
+  const response = await fetch(`/__bridge/${command}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(safeArgs), signal });
   const result = await response.json();
   if (!response.ok) throw bridgeError(result.error || '请求失败，请稍后再试');
   return result as T;
@@ -166,4 +187,82 @@ export async function exportFile(name: string, content: string, format: boolean 
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return true;
+}
+
+export type AssistantSnapshotElement = {
+  ref: number;
+  tag: string;
+  role?: string;
+  inputType?: string;
+  text: string;
+  placeholder?: string;
+  value?: string;
+  disabled?: boolean;
+};
+
+export type AssistantPageSnapshot = {
+  hotelSelection?: unknown;
+  url: string;
+  title: string;
+  readyState: string;
+  scrollY: number;
+  scrollHeight: number;
+  viewportHeight: number;
+  needsTakeover: boolean;
+  takeoverReason: string;
+  elements: AssistantSnapshotElement[];
+  text: string;
+  images: Array<{ url: string; caption?: string; width?: number; height?: number }>;
+  error?: string;
+};
+
+export type AssistantBrowserMode = 'background' | 'observe' | 'takeover' | 'close';
+
+export async function assistantBrowserOpen(
+  url: string,
+  options?: { show?: boolean; hotelQuery?: { checkIn?: string; checkOut?: string; adults?: number; rooms?: number } },
+): Promise<{
+  url: string;
+  title: string;
+  visible: boolean;
+  needsTakeover: boolean;
+  takeoverReason: string;
+  snapshot: AssistantPageSnapshot;
+}> {
+  if (!desktop) throw new Error('助手浏览器仅在桌面端应用中可用。');
+  return bridge('assistant_browser_open', {
+    url,
+    show: options?.show ?? false,
+    hotelQuery: options?.hotelQuery,
+  });
+}
+
+export async function assistantBrowserSnapshot(): Promise<AssistantPageSnapshot> {
+  if (!desktop) throw new Error('助手浏览器仅在桌面端应用中可用。');
+  return bridge('assistant_browser_snapshot');
+}
+
+export async function assistantBrowserClick(refId: number): Promise<{ ok: boolean; blocked?: boolean; clickedText?: string; url?: string; error?: string }> {
+  if (!desktop) throw new Error('助手浏览器仅在桌面端应用中可用。');
+  return bridge('assistant_browser_click', { refId });
+}
+
+export async function assistantBrowserType(refId: number, text: string, pressEnter = false): Promise<{ ok: boolean; blocked?: boolean; url?: string; error?: string }> {
+  if (!desktop) throw new Error('助手浏览器仅在桌面端应用中可用。');
+  return bridge('assistant_browser_type', { refId, text, pressEnter });
+}
+
+export async function assistantBrowserScroll(direction: 'down' | 'up' | 'top' | 'bottom', amount = 620): Promise<{ ok: boolean; scrollY: number; scrollHeight: number; viewportHeight: number }> {
+  if (!desktop) throw new Error('助手浏览器仅在桌面端应用中可用。');
+  return bridge('assistant_browser_scroll', { direction, amount });
+}
+
+export async function assistantBrowserScreenshot(): Promise<{ supported: boolean; dataUrl?: string; reason?: string }> {
+  if (!desktop) throw new Error('助手浏览器仅在桌面端应用中可用。');
+  return bridge('assistant_browser_screenshot');
+}
+
+export async function assistantBrowserSetMode(mode: AssistantBrowserMode, title?: string): Promise<{ open: boolean; visible: boolean; mode: string }> {
+  if (!desktop) return { open: false, visible: false, mode: 'closed' };
+  return bridge('assistant_browser_set_mode', { mode, title });
 }

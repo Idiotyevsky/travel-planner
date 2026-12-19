@@ -21,6 +21,12 @@
         if (node.nodeType !== 1 || node !== root && (node.matches(excluded) || node.matches('a[href]') && !publicHotelLink(node))) return;
         const style = document.defaultView?.getComputedStyle?.(node);
         if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') return;
+        // Some room policies are rendered as accessible names on icons.
+        // Only retain public policy labels; never read arbitrary attributes.
+        const policy = (node.getAttribute?.('aria-label') || node.getAttribute?.('title') || '').split(/[,，]/)[0].trim();
+        if (/^(?:无早餐|不含早(?:餐)?|含双早|含单早|含早餐|不可取消|(?:入住当天|入住前|订单确认后)[\d:：时分天点前内\s]{0,20}可?免费取消|仅剩\d+间)$/.test(policy) && (!node.textContent?.trim() || node.querySelector?.('[aria-hidden="true"]'))) {
+          append('\n' + policy + '\n');
+        }
         const tag = node.tagName;
         if (tag === 'BR' || tag === 'HR') { append('\n'); return; }
         const block = /^(?:block|flex|grid|list-item|table(?:-row|-row-group|-header-group|-footer-group)?)$/.test(style?.display || '') ||
@@ -147,6 +153,9 @@
         const displayed=label?.match(/^(\d{1,2})月(\d{1,2})日/);
         if(displayed && Number(date.slice(5,7))===Number(displayed[1]) && Number(date.slice(8,10))===Number(displayed[2]))observe(key,date);
       }
+    }
+    for (const key of ['checkIn','checkOut']) {
+      if (conflicts.has(key)) delete hotelSelection[key === 'checkIn' ? 'displayedCheckIn' : 'displayedCheckOut'];
     }
     if (context.length) text = `【日期与报价上下文；链接参数不等于页面已选日期】\n${context.join('\n')}\n\n${text}`;
     const decode = value => {

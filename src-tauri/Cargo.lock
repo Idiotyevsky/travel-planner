@@ -3433,7 +3433,7 @@ dependencies = [
 
 [[package]]
 name = "shitu"
-version = "0.3.42"
+version = "0.3.62"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3448,6 +3448,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tokio",
+ "windows",
 ]
 
 [[package]]

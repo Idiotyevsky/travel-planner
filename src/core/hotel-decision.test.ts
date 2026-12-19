@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { demoTrip } from './demo';
 import { bookingOptionSchema, type SavedTrip, type Settings } from './types';
 import { ResearchSession } from './research';
+import { combineContinuousStay } from './hotel-planning';
 import { decideHotel, type HotelReviewCheckpoint } from './hotel-decision';
 import { collectHotelFacts, coreHotelDimensions, hotelHardConflicts, validateHotelDecisionSnapshot, verifiedHotelQuote } from './hotel-facts';
 import { BudgetController } from './budget';
@@ -241,6 +242,41 @@ it('收尾提交仍能写入有原文样本的估算，不能被只许提交的�
   expect(saved.checks.some(check=>check.code==='hotel_candidate_incomplete')).toBe(false);
 });
 
+it('已有首晚资料仍按两晚完整区间请求核价', async () => {
+  const trip = fixture(), signal = new AbortController().signal;
+  trip.draft.endDate = '2026-11-08';
+  trip.plan.stay.nights = 2;
+  trip.plan.stay.segments = [{city:'杭州',checkIn:trip.draft.startDate,checkOut:trip.draft.endDate,bookingId:'hotel-0',optionIndex:0}];
+  const firstNight = {adults:2,rooms:1,checkIn:'2026-11-06',checkOut:'2026-11-07'};
+  trip.sources[0].hotelContext = {requested:{...firstNight,propertyId:'10001'},observed:firstNight,matched:true};
+  const research = new ResearchSession(settings,signal,()=>{});
+  research.sources = structuredClone(trip.sources);
+  request.mockImplementation(async op => {
+    if (op==='read_page') return {title:'暂不可用',content:'',blocked:true};
+    return completion([]);
+  });
+  await decideHotel(trip,settings,signal,research);
+  expect(request.mock.calls.filter(c=>c[0]==='read_page').map(c=>c[1].hotelQuery)).toContainEqual(
+    expect.objectContaining({propertyId:'10001',checkIn:'2026-11-06',checkOut:'2026-11-08'}));
+});
+
+it('新规划按同城全程核价，不把两份单晚报价合为已选连住', () => {
+ const {plan,draft}=fixture();
+ draft.endDate='2026-11-08';
+ plan.stay.nights=2;
+ plan.stay.segments=[
+  {city:'杭州',checkIn:'2026-11-06',checkOut:'2026-11-07',bookingId:'hotel-0',optionIndex:0},
+  {city:'杭州市',checkIn:'2026-11-07',checkOut:'2026-11-08',bookingId:'hotel-1',optionIndex:0},
+ ];
+ plan.nightAssignments=plan.stay.segments.map(s=>({city:s.city,date:s.checkIn,kind:'hotel',bookingId:s.bookingId,note:''}));
+ expect(combineContinuousStay(plan,{...draft,hotel:'第二晚住不同酒店'})).toBe(false);
+ const mixed=structuredClone(plan);
+ mixed.nightAssignments![1].kind='transport';
+ expect(combineContinuousStay(mixed,draft)).toBe(false);
+ expect(combineContinuousStay(plan,draft)).toBe(true);
+ expect(plan.stay.segments).toEqual([{city:'杭州',checkIn:draft.startDate,checkOut:draft.endDate,selectionPending:true}]);
+ expect(plan.nightAssignments.some(n=>n.bookingId)).toBe(false);
+});
 it('一个错误估算不丢弃同批其他酒店的有效价格回执',async()=>{
  const trip=fixture(),signal=new AbortController().signal,research=new ResearchSession(settings,signal,()=>{});research.sources=trip.sources;
  trip.plan.stay.segments=[{city:'杭州',checkIn:trip.draft.startDate,checkOut:trip.draft.endDate,bookingId:'hotel-0',optionIndex:0}];
@@ -251,7 +287,8 @@ it('一个错误估算不丢弃同批其他酒店的有效价格回执',async()=
   {...base,key:'hotel-1:0',evidence:[{sourceId:'S2',quote:'不存在的房费',amount:80}]},
  ]};
  request.mockResolvedValueOnce(completion([call('first','submit_hotel_decision',first)])).mockResolvedValueOnce(completion([call('retry','submit_hotel_decision',proposal(trip,'hotel-0:0'))]));
- const reviewed=await decideHotel(trip,settings,signal,research);
+ // Isolate estimate recovery from the separate automatic page refresh.
+ const reviewed=await decideHotel(trip,settings,signal,research,undefined,{keepServices:12});
  expect(reviewed.priceUpdates).toHaveLength(1);expect(reviewed.priceUpdates[0].price).toBe(50);
  expect(reviewed.decision.status).toBe('provisional');
  expect(request.mock.calls[1][1].messages.some((m:{role:string;content?:string})=>m.role==='tool'&&m.content?.includes('已保留1项有效估算'))).toBe(true);
@@ -296,6 +333,10 @@ it('完整规划先完成酒店综合比较再编排日期，已查非价格证�
     if (operation === 'read_page') { const source = trip.sources.find(source => source.url === payload.url)!; return { title: source.title, url: source.url, content: source.content, blocked: false, links: [] }; }
     expect(operation).toBe('chat');
     if (payload.tools?.some((tool: { function: { name: string } }) => tool.function.name === 'submit_hotel_decision')) return completion([call('choose-hotel', 'submit_hotel_decision', proposal(trip))]);
+    if (payload.tools && !payload.messages.some((m:{role:string})=>m.role==='tool'))
+      return completion([call('hotels','web_search',{topic:'hotel',query:'杭州 携程酒店'})]);
+    if (payload.tools && !request.mock.calls.some(c=>c[0]==='read_page'))
+      return completion(trip.sources.map((source,i)=>call('read'+i,'open_page',{url:source.url})));
     if (payload.tools) return { choices: [{ finish_reason: 'stop', message: { content: '已读两家酒店的实际正文，保留覆盖限制。' } }] };
     const last = payload.messages.at(-1).content as string;
     if (last.includes('只输出JSON方案总览')) { const { days: _days, ...metadata } = trip.plan; return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(metadata) } }] }; }

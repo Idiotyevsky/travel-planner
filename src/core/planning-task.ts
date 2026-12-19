@@ -1,3 +1,7 @@
+import { fitInitialTransfers } from './plan-repair';
+import { reviewTrip } from './review-investigation';
+import { displaySummary, itinerarySummary, reviewHash } from './plan-review';
+import { revalidateTrip } from './trip-validation';
 import { generateTrip } from './agent';
 import { needsProposalReview } from './adjustment-proposal';
 import { adjustmentCommitIssues, protectedScheduleConflicts, protectedScheduleMessage, retainApprovedTrip } from './adjustment-transaction';
@@ -13,6 +17,8 @@ import type { Progress, SavedTrip, Settings, TripDraft } from './types';
 import { ResearchSession } from './research';
 import { decideHotel } from './hotel-decision';
 import { commitHotelReview } from './hotel-review';
+import { prepareDining } from './dining';
+import { planDianping } from './dining-agent';
 import { collectTripWeather } from './weather-task';
 import { generateTripRouteGuides } from './route-guide-agent';
 
@@ -34,6 +40,7 @@ export function restorePlanningWork(run: PlanningRun) {
   delete run.plan;
   delete run.result;
   delete run.resultPhase;
+  if(run.reviewV2){delete run.reviewV2.phase;delete run.reviewV2.checkpointHash;}
   delete run.placeInvestigation;
   delete run.placeInvestigationSaved;
 }
@@ -69,6 +76,8 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
     }
     await checkpointRun(runtime);
     let trip = run.resultPhase === 'mapping' ? run.result : undefined;
+    const resumed=trip&&!previous&&run.reviewV2?.checkpointHash===reviewHash(trip)?run.reviewV2.phase:undefined;
+    const hasDining=resumed==='dining_ready'||resumed==='after_dining';
     trip ??= await generateTrip(requirements, settings, signal, progress, previous, run.input, session, runtime);
     run.result = structuredClone(trip);
     const operation = trip.lastAdjustment?.operation;
@@ -81,7 +90,11 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
     if (verificationInput) setPlanningStep(run, 'verify', { status: 'running', inputFingerprint: verificationInput });
     run.resultPhase = needsMap ? 'mapping' : 'checked';
     await checkpointRun(runtime);
-    if (needsMap) {
+    if (needsMap && resumed) {
+      session.reserveForResult(0);
+      session.reserveForMap(0);
+    }
+    if (needsMap && !resumed) {
       session.reserveForResult(0);
       const reportMap = (detail: string) => progress({ text: '保存地点与实际路线', detail, phase: 'checking' });
       reportMap('复用已确定地点，只补齐缺失资料。');
@@ -92,11 +105,77 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
           delete run.placeInvestigation;
         }
         await checkpointRun(runtime);
-      }, { fitFlexibleVisits: !previous, compareInitialChoices: !previous && base === null, repairDates: previous ? changedScheduleDates(previous, trip) : undefined, adjustmentBase: previous,
+      }, { fitFlexibleVisits: false, compareInitialChoices: false, repairDates: previous ? changedScheduleDates(previous, trip) : undefined, adjustmentBase: previous,
         investigateAmbiguous: Boolean(run.placeInvestigation),
         placeInvestigationSaved: run.placeInvestigationSaved, places: { resume: run.placeInvestigation, checkpoint: async value => { run.placeInvestigation = value; await checkpointRun(runtime); } },
       });
       delete run.placeInvestigation;
+      session.reserveForMap(0);
+      if (!previous) {
+        if(run.reviewV2?.mode==='assisted'){
+          const fitted=fitInitialTransfers(trip,Date.now());
+          if(fitted!==trip){
+            const changes:string[]=[];
+            for(const [i,day] of fitted.plan.days.entries()){
+              const old=trip.plan.days[i];
+              const changed=day.items.filter((a,j)=>a.start!==old.items[j].start);
+              if(!changed.length) continue;
+              changes.push(...changed.map(a=>day.date+' '+a.title+' · 按地图路线提前至 '+a.start));
+              const id=dateStepId(day.date),step=run.steps?.[id];
+              if(step)setPlanningStep(run,id,{status:'passed',inputFingerprint:step.inputFingerprint,outputId:planningFingerprint(day)});
+            }
+            trip=fitted;
+            run.days=structuredClone(trip.plan.days);
+            run.plan=structuredClone(trip.plan);
+            trip.planReview={...trip.planReview,fingerprint:reviewHash(trip),changes:[...trip.planReview?.changes||[],...changes].slice(-100)};
+            progress({phase:'checking',text:'按实测路线补足转场时间',detail:changes.join('；')});
+          }
+        }
+        if(run.reviewV2){
+          run.reviewV2.phase='after_map';
+          run.reviewV2.checkpointHash=reviewHash(trip);
+          run.result=structuredClone(trip);
+          await checkpointRun(runtime);
+        }
+      }
+    }
+    if (previous && trip.lastAdjustment?.disposition !== 'rejected') {
+      const issues = adjustmentCommitIssues(previous, trip);
+      if (issues.length) trip = retainApprovedTrip(previous, trip, issues);
+    }
+    if (needsMap && !hasDining && settings.hasAmapKey && trip.lastAdjustment?.disposition !== 'rejected') {
+      trip = await collectTripWeather(trip, session, signal, async updated => {
+        run.result = structuredClone(updated);
+        await checkpointRun(runtime);
+      }, progress);
+    }
+    if (needsMap && trip.lastAdjustment?.disposition !== 'rejected') {
+      if (!previous && !hasDining && settings.hasAmapKey) {
+        // Keep a small shared allowance for the planner's last evidence requests.
+        if(run.reviewV2?.mode==='assisted')session.reserveForMap(Math.min(3, Math.floor(session.availableServices(true)/3)));
+        if(run.reviewV2?.mode==='assisted')session.reserveForResult(Math.min(3,session.availableModels()));
+        trip = await prepareDining(trip,session,signal,detail=>progress({phase:'checking',text:'筛选沿途餐厅',detail}),settings);
+        trip = await planDianping(trip,session,signal,detail=>progress({phase:'checking',text:'核对口碑并精选餐厅',detail}),undefined,settings,run.id);
+        session.reserveForResult(0);
+        session.reserveForMap(0);
+        if(run.reviewV2){
+          run.reviewV2.phase='dining_ready';
+          run.reviewV2.checkpointHash=reviewHash(trip);
+        }
+        run.result = structuredClone(trip);
+        await checkpointRun(runtime);
+      }
+      if (!previous) {
+        progress({phase:'checking',text:'复核最终行程',detail:'检查餐厅前后接驳与演出日期'});
+        if(resumed!=='after_dining')trip = await reviewTrip(trip,'after_dining',runtime,settings,session,signal);
+        const summary=trip.planReview?.changes.length?itinerarySummary(trip.plan):displaySummary(trip.plan);
+        if(run.reviewV2?.mode && run.reviewV2.mode!=='observe' && summary){
+          trip={...trip,plan:{...trip.plan,summary},planReview:{...trip.planReview,fingerprint:reviewHash(trip),changes:trip.planReview?.changes||[]}};
+        }
+      }
+      trip=revalidateTrip(structuredClone(trip));
+      run.result=structuredClone(trip);
+      await checkpointRun(runtime);
       if (settings.hasAmapKey && settings.hasKey && Object.keys(trip.directions || {}).length > 0) {
         progress({ text: '读取高德路径并生成路线示意', detail: '提炼换乘线路、步行量与方位为直观动线图解', phase: 'checking' });
         trip = { ...trip, routeGuides: await generateTripRouteGuides(trip, settings, signal, session) };
@@ -104,25 +183,16 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
         await checkpointRun(runtime);
       }
     }
-    if (previous && trip.lastAdjustment?.disposition !== 'rejected') {
-      const issues = adjustmentCommitIssues(previous, trip);
-      if (issues.length) trip = retainApprovedTrip(previous, trip, issues);
-    }
-    if (needsMap && settings.hasAmapKey && trip.lastAdjustment?.disposition !== 'rejected') {
-      trip = await collectTripWeather(trip, session, signal, async updated => {
-        run.result = structuredClone(updated);
-        await checkpointRun(runtime);
-      }, progress);
-    }
     const remaining = planningWorkRemaining(run, trip);
     const rejected = trip.lastAdjustment?.disposition === 'rejected';
     if (verificationInput) {
       const failure = trip.checks.find(check => check.severity === 'error');
       const reasons = [remaining.overview ? '总览仍待生成' : '', remaining.dates.length ? `${remaining.dates.join('、')}日程仍待核对` : '',
         rejected ? '调整未通过提交检查' : '', failure?.message].filter(Boolean);
+      const finalInput=planningFingerprint({rule:'verify-trip-v2',specVersion:run.specVersion,draft:trip.draft,plan:reviewHash(trip),checks:trip.checks});
       setPlanningStep(run, 'verify', reasons.length ? {
-        status: 'blocked', inputFingerprint: verificationInput, reason: reasons.join('；'),
-      } : { status: 'passed', inputFingerprint: verificationInput, outputId: planningFingerprint({ plan: trip.plan, checks: trip.checks }) });
+        status: 'blocked', inputFingerprint: finalInput, reason: reasons.join('；'),
+      } : { status: 'passed', inputFingerprint: finalInput, outputId: planningFingerprint({ plan: trip.plan, checks: trip.checks }) });
     }
     session.finish(remaining.overview || remaining.dates.length || rejected ? 'failed' : 'completed');
     trip.apiRuns = mergeApiRuns(trip.apiRuns, [session.snapshot()]);

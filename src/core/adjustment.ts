@@ -5,7 +5,7 @@ import { budgetCategory } from './budget';
 export const adjustmentIntentSchema = z.object({
   operation: z.enum(['itinerary', 'hotel_evidence', 'booking_evidence']).optional(),
   instruction: z.string().min(1),
-  requirements: draftSchema.omit({ description: true, notes: true, fixedCommitments: true, budgetHardLimit: true }).partial().default({}),
+  requirements: draftSchema.omit({ spotResearch:true, travelResearch:true, description: true, notes: true, fixedCommitments: true, budgetHardLimit: true }).partial().default({}),
   acceptance: z.array(z.string()).min(1).max(8),
 });
 export type AdjustmentIntent = z.infer<typeof adjustmentIntentSchema>;

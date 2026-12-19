@@ -1,20 +1,22 @@
 import { ApiUsagePanel } from './ApiUsage';
 import { routeLabel } from '../core/trip-route';
-import { useRef, useState } from 'react';
+import { verifiedRoomSamples } from '../core/hotel-room-offers';
+import { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Check, CheckCircle2, ChevronDown, CircleAlert, FileText, Globe2, LoaderCircle, Search, Send } from 'lucide-react';
 import type { Progress, ResearchEvent, Source, TripDraft } from '../core/types';
 import { loadPlanningRun, openExternal } from '../platform/bridge';
 import { restoredPlanningDays } from '../core/planning-context';
 import { enqueuePlanningSteering } from '../core/pi-runtime';
 import DetailDrawer from './DetailDrawer';
+import ResearchDesk from './ResearchDesk';
 import BudgetAllocation from './BudgetAllocation';
 
 const sourceState = (source: Source) => source.state === 'read' ? '已读取' : source.state === 'blocked' ? '受限' : '线索';
 const domain = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 
-export function SourcesExplorer({ sources }: { sources: Source[] }) {
+export function SourcesExplorer({ sources, initialQuery='' }: { sources: Source[]; initialQuery?:string }) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [filter, setFilter] = useState('all'), [query,setQuery] = useState(''), [page,setPage] = useState(0);
+  const [filter, setFilter] = useState('all'), [query,setQuery] = useState(initialQuery), [page,setPage] = useState(0);
   const [openError, setOpenError] = useState('');
   const matched = sources.filter(source => (filter === 'all' || (source.state || 'discovered') === filter) && `${source.title} ${source.url} ${source.excerpt}`.toLowerCase().includes(query.trim().toLowerCase()));
   const pages=Math.max(1,Math.ceil(matched.length/6)), current=Math.min(page,pages-1), visible=matched.slice(current*6,current*6+6);
@@ -36,6 +38,10 @@ export default function ResearchView({ draft, progress, events, sources, busy, o
   outcome?: 'failed' | 'stopped' | 'done'; readyDays: number; runId?: string;
   onCancel: () => void; onBack: () => void; onHome: () => void; apiRun?: import('../core/api-usage').ApiRun;
 }) {
+  const quotedHotels = useMemo(() => new Set(verifiedRoomSamples(sources,draft).map(q => q.propertyId)).size, [sources,draft]);
+  const railPages = sources.filter(s=>s.state==='read' && s.content?.startsWith('【携程车次表')).length;
+  const flightPages = sources.filter(s=>s.state==='read' && s.content?.startsWith('【航班页面仅')).length;
+  const blockedPages = sources.filter(source => source.state === 'blocked').length;
   const read = sources.filter(source => source.state === 'read').length;
   const [panel, setPanel] = useState<'sources' | 'process'>('sources');
   const [confirmStop, setConfirmStop] = useState(false);
@@ -45,6 +51,7 @@ export default function ResearchView({ draft, progress, events, sources, busy, o
   const [steerInput, setSteerInput] = useState('');
   const [steeredNotes, setSteeredNotes] = useState<string[]>([]);
   const sourcePanel = useRef<HTMLDetailsElement>(null);
+
   const submitSteering = () => {
     const clean = steerInput.trim();
     if (!clean || !busy) return;
@@ -52,12 +59,16 @@ export default function ResearchView({ draft, progress, events, sources, busy, o
     setSteeredNotes(prev => [...prev, clean]);
     setSteerInput('');
   };
-  const active = stages.findIndex(stage => stage.id === progress.phase);
+  const active = Math.max(0, stages.findIndex(stage => stage.id === progress.phase));
   const title = busy ? progress.text || '正在准备' : outcome === 'stopped' ? '规划已停止' : outcome === 'done' ? '本次任务已完成' : '规划中断';
-  const showSources = () => {
+  const [selection,setSelection] = useState({title:'', revision:0});
+  const showSources = (title='') => {
+    setPanel('sources');
+    setSelection(s=>({title,revision:s.revision+1}));
     if (!sourcePanel.current) return;
     sourcePanel.current.open = true;
     sourcePanel.current.querySelector('summary')?.focus();
+    sourcePanel.current.scrollIntoView({block:'start'});
   };
   const showDays = async () => {
     if (!runId || readingDays) return;
@@ -69,58 +80,69 @@ export default function ResearchView({ draft, progress, events, sources, busy, o
     } catch { setCheckpointError('暂时无法查看已留存安排。'); }
     finally { setReadingDays(false); }
   };
-  return <div className="planning-progress">
-    <button className="text-button release-back" onClick={onBack}><ArrowLeft size={16} aria-hidden/>任务</button>
-    <header className="planning-progress-heading">
-      <h1 aria-live="polite">{title}</h1>
-      <p>{routeLabel(draft)}</p>
-    </header>
-    <div className="planning-progress-layout">
-      <ol className="planning-stage-list" aria-label="规划步骤">
-        {stages.map((stage, index) => {
-          const state = outcome === 'done' || active > index ? 'done' : active === index ? busy ? 'active' : 'paused' : 'waiting';
-          return <li key={stage.id} className={`planning-stage state-${state}`}>
-            <span className="planning-stage-symbol" aria-hidden>{state === 'done' ? <Check size={15}/> : state === 'active' ? <LoaderCircle size={17} className="spin"/> : null}</span>
-            <div><h2>{stage.label}</h2>{active === index && progress.detail && <p>{progress.detail}</p>}</div>
-            <span>{state === 'done' ? '已完成' : state === 'active' ? '进行中' : state === 'paused' ? '未完成' : '待开始'}</span>
-          </li>;
-        })}
-      </ol>
-      <aside className="planning-results" aria-label="已完成部分">
-        <h2>已完成</h2>
-        {!read && !readyDays && <p>准备中…</p>}
-        {readyDays > 0 && <button disabled={readingDays} onClick={() => void showDays()}>{readingDays ? '读取中…' : `已生成 ${readyDays} 天`} <ArrowUpRight size={16} aria-hidden/></button>}
-        {read > 0 && <button onClick={showSources}>已查 {read} 份资料 <ArrowUpRight size={16} aria-hidden/></button>}
-        {checkpointError && <p role="alert">{checkpointError}</p>}
-      </aside>
-    </div>
-    {busy && <section className="planning-steer-card" aria-label="中途补充想法">
-      <div className="planning-steer-head">
-        <strong>中途补充想法</strong>
-        <span>随时插话，助手会顺手为你调整</span>
+  return <div className="planning-progress rd-workspace">
+    <header className="rd-topbar">
+      <div className="rd-topbar-left">
+        <button className="text-button release-back" onClick={onBack}><ArrowLeft size={15} aria-hidden/>任务</button>
+        <div className="rd-heading">
+          <h1>{routeLabel(draft)}</h1>
+          <span>{draft.startDate} — {draft.endDate} · {draft.travelers} 人</span>
+        </div>
       </div>
-      <form className="planning-steer-form" onSubmit={e => { e.preventDefault(); submitSteering(); }}>
-        <input
-          type="text"
-          value={steerInput}
-          onChange={e => setSteerInput(e.target.value)}
-          placeholder="例如：住宿尽量靠近地铁站，第二天上午安排轻松一点…"
-          maxLength={300}
-        />
-        <button type="submit" className="secondary small" disabled={!steerInput.trim()}>
-          <Send size={13} aria-hidden /> 发送补充
-        </button>
-      </form>
-      {steeredNotes.length > 0 && (
-        <ul className="planning-steer-list">
-          {steeredNotes.map((note, idx) => <li key={idx}><Check size={12} aria-hidden /> 已插入：「{note}」</li>)}
-        </ul>
-      )}
-    </section>}
-    <div className="planning-progress-actions">
-      <button className="secondary" onClick={onHome}>返回首页</button>
-      {busy && <button className="text-button stop-planning" onClick={() => setConfirmStop(true)}>停止规划</button>}
-      {busy && <p>离开后可在「任务」查看进度。</p>}
+      <div className="rd-topbar-actions">
+        <button className="secondary small" onClick={onHome}>返回首页</button>
+        {busy && <button className="text-button stop-planning" onClick={() => setConfirmStop(true)}>停止规划</button>}
+      </div>
+    </header>
+    <div className="rd-layout">
+      <aside className="rd-rail">
+        <div className="rd-task"><small>{busy?'规划中':'任务记录'}</small><h2 aria-live="polite">{title}</h2></div>
+        <ol className="planning-stage-list" aria-label="规划步骤">
+          {stages.map((stage, index) => {
+            const state = outcome === 'done' || active > index ? 'done' : active === index ? busy ? 'active' : 'paused' : 'waiting';
+            return <li key={stage.id} className={`planning-stage state-${state}`}>
+              <span className="planning-stage-symbol" aria-hidden>{state === 'done' ? <Check size={14}/> : state === 'active' ? <LoaderCircle size={15} className="spin"/> : null}</span>
+              <div><h2>{stage.label}</h2>{active === index && progress.detail && <p>{progress.detail}</p>}</div>
+              <span>{state === 'done' ? '已完成' : state === 'active' ? '进行中' : state === 'paused' ? '未完成' : '待开始'}</span>
+            </li>;
+          })}
+        </ol>
+        <aside className="planning-results" aria-label="已完成部分">
+          <h2>已完成</h2>
+          {!read && !readyDays && <p>准备中…</p>}
+          {readyDays > 0 && <button disabled={readingDays} onClick={() => void showDays()}>{readingDays ? '读取中…' : `已生成 ${readyDays} 天`} <ArrowUpRight size={15} aria-hidden/></button>}
+          {read > 0 && <button onClick={()=>showSources()}>已查 {read} 份资料 <ArrowUpRight size={15} aria-hidden/></button>}
+          {railPages > 0 && <p>已读取 {railPages} 份指定日期的列车票价</p>}
+          {flightPages > 0 && <p>已读取航班起价，含税总价待核</p>}
+          {quotedHotels > 0 && <p>已核对 {quotedHotels} 家酒店的入住条件与报价</p>}
+          {blockedPages > 0 && <p>{blockedPages} 个网页访问受限</p>}
+          {checkpointError && <p role="alert">{checkpointError}</p>}
+        </aside>
+        {busy && <section className="planning-steer-card rd-steer" aria-label="中途补充想法">
+          <div className="planning-steer-head">
+            <strong>中途补充想法</strong>
+          </div>
+          <form className="planning-steer-form" onSubmit={e => { e.preventDefault(); submitSteering(); }}>
+            <input
+              type="text"
+              value={steerInput}
+              onChange={e => setSteerInput(e.target.value)}
+              placeholder="例如：住宿靠近地铁站，第二天上午轻松些…"
+              maxLength={300}
+            />
+            <button type="submit" className="secondary small" disabled={!steerInput.trim()}>
+              <Send size={13} aria-hidden /> 发送
+            </button>
+          </form>
+          {steeredNotes.length > 0 && (
+            <ul className="planning-steer-list">
+              {steeredNotes.map((note, idx) => <li key={idx}><Check size={12} aria-hidden /> 已提交：「{note}」</li>)}
+            </ul>
+          )}
+        </section>}
+      </aside>
+      <ResearchDesk runId={runId} busy={busy} obscured={confirmStop || !!daySnapshot} progress={progress}
+        events={events} sources={sources} readyDays={readyDays} showSources={showSources} showDays={()=>void showDays()}/>
     </div>
     {(events.length > 0 || sources.length > 0) && <details ref={sourcePanel} className="planning-evidence">
       <summary>资料与过程</summary>
@@ -128,7 +150,7 @@ export default function ResearchView({ draft, progress, events, sources, busy, o
         <button aria-pressed={panel === 'sources'} onClick={() => setPanel('sources')}>资料 {sources.length}</button>
         <button aria-pressed={panel === 'process'} onClick={() => setPanel('process')}>过程 {events.length}</button>
       </div>
-      {panel === 'sources' ? <SourcesExplorer sources={sources}/> : <ResearchLog events={events}/>}
+      {panel === 'sources' ? <SourcesExplorer key={selection.revision} initialQuery={selection.title} sources={sources}/> : <ResearchLog events={events}/>}
     </details>}
     {(apiRun || progress.budget) && <details className="planning-evidence">
       <summary>调用与预算</summary>

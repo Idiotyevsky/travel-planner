@@ -55,8 +55,13 @@ describe('点选取舍后执行和验收调整', () => {
     next.days[0].items = [{ ...next.days[0].items[0], title: '乘Z283夜车赴大同', category: 'transport', start: '19:00', end: '23:59', location: '南京站→大同站', transport: 'Z283硬卧' }];
     next.days[1].items.unshift({ ...next.days[0].items[0], title: 'Z283夜车续程抵达大同', start: '00:00', end: '08:00' });
     next.days.at(-1)!.items.unshift({ ...next.days.at(-2)!.items[0], title: 'Z284列车续程', start: '00:00', end: '04:59' });
-    request.mockResolvedValueOnce(completion(intent)).mockResolvedValueOnce(completion(next)).mockResolvedValueOnce(completion({ applied: true, issues: [] }));
+    previous.draft.travelResearch=[{city:'大同',place:'云冈石窟',topic:'route',kind:'评论',stance:'提醒',excerpt:'云冈石窟午后排队较长',url:'https://www.xiaohongshu.com/explore/123456789012'}];
+    request.mockResolvedValueOnce(completion({...intent,requirements:{...intent.requirements,travelResearch:[]}})).mockResolvedValueOnce(completion(next)).mockResolvedValueOnce(completion({ applied: true, issues: [] }));
     const result = await generateTrip(previous.draft, settings, signal(), () => {}, previous, chosenAction);
+    expect(result.draft.travelResearch).toEqual(previous.draft.travelResearch);
+    expect(parseSavedTrip(JSON.parse(JSON.stringify(result))).draft.travelResearch).toEqual(previous.draft.travelResearch);
+    expect(JSON.stringify(request.mock.calls[1][1])).toContain('云冈石窟午后排队较长');
+    expect(JSON.stringify(request.mock.calls[1][1])).not.toContain('xiaohongshu.com/explore');
     expect(result.draft.endDate).toBe('2026-11-23'); expect(result.plan.days).toHaveLength(7);
     expect(result.plan.bookings[0].options.find(option => option.selected)?.name).toBe('Z284硬卧');
     expect(result.plan.budget.find(row => row.category === '往返大交通')?.amount).toBe(621);

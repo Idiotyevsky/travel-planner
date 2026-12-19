@@ -1,3 +1,4 @@
+import {countyHomonym} from './place-match';
 import { z } from 'zod';
 import { request } from '../platform/bridge';
 import { cleanPlaceName } from './media';
@@ -21,7 +22,7 @@ export type RouteStop = { key: string; name: string; category: string; items: Tr
 export type LocateOptions = { force?: boolean; prepareMap?: boolean; hotelChangeId?: string; hotelComparison?: boolean; staySegmentKey?: string; investigate?: boolean; selection?: { name: string; id: string }; routes?: DirectionQuery[]; forceRoutes?: boolean; keyword?: { name: string; query: string }; onProgress?: (detail: string) => void; usageOperationId?: string };
 export type PlaceUpdates = { sources: Source[]; lookups: Record<string, PlaceLookup>; errors: string[]; events: ResearchEvent[] };
 export const placeLookupKey = (name: string) => cleanPlaceName(name);
-export const placeResolverVersion = 5;
+export const placeResolverVersion = 6;
 export function observedPlaces(value: unknown): Place[] {
   const parsed = z.object({ pois: z.array(z.object({ id: z.string(), name: z.string(), location: z.string(), address: z.unknown().optional(), cityname: z.unknown().optional(), adname: z.unknown().optional(), type: z.unknown().optional(), adcode: z.unknown().optional() })).default([]) }).safeParse(value);
   if (!parsed.success) return [];
@@ -44,7 +45,7 @@ export function resolvePlace(name: string, sources: Source[], lookups?: SavedTri
   const legacy = scope.city ? lookups?.[placeLookupKey(scope.name)] : undefined;
   const active = lookup || legacy;
   const selected = active?.candidates.find(place => place.id === active.selectedId);
-  if (selected && (!expectedCity || inContextCity(selected, expectedCity)) && (active?.selection === 'manual' || placeFits(scope.name, selected, category))) return selected;
+  if (selected && (!expectedCity || inContextCity(selected, expectedCity)) && (active?.selection === 'manual' || (placeFits(scope.name, selected, category) && !(active?.decision?.kind==='exact' && countyHomonym(scope.name,selected))))) return selected;
   // "near/outside a place" is an activity area, not the same POI as the place itself.
   if (/景区外|出口附近|入口附近|周边|附近|一带|外围/.test(name)) return;
   const places = [...new Map([...sources.flatMap(source => source.state === 'read' ? source.places || [] : []), ...active?.candidates || []].map(place => [place.id, place])).values()];

@@ -181,7 +181,7 @@ export async function runToolAgent(options: {
   execute: (name: string, args: unknown, tool?: ToolExecution) => Promise<unknown>;
   remaining: () => string[]; onEvent?: (event: ResearchEvent) => void;
   maxRounds?: number; maxCalls?: number; maxTokens?: number; maxElapsedMs?: number; stage?: string; title?: string;
-  finishPolicy?: 'text' | 'tools'; continuation?: (remaining: string[]) => string;
+  finishPolicy?: 'text' | 'tools'; beforeFinish?: () => string | undefined; continuation?: (remaining: string[]) => string;
   facts?: () => string; checkpoint?: (state: AgentState) => Promise<void>; resume?: AgentState;
   session?: ApiSession; tasks?: AgentTask[];
   essential?: boolean; keepModels?: number;
@@ -659,6 +659,12 @@ export async function runToolAgent(options: {
             const text = turnTextByAssistant.get(message) ?? '';
             state.messages.push({ role: 'assistant', content: text });
             if (options.finishPolicy === 'text') {
+              const reminder=options.beforeFinish?.();
+              if(reminder && state.round<maxRounds){
+                state.messages.push({role:'user',content:reminder});
+                await save();
+                return undefined;
+              }
               state.notes = text;
               state.status = options.remaining().length ? 'limited' : 'completed';
               forcedStop = true;
@@ -743,11 +749,19 @@ export async function runPiToolLoop(options: {
   maxToolResultChars?: number;
   thinking?: 'disabled' | 'enabled';
   forceToolName?: string;
+  firstToolName?:string;
+  finishAfter?: {rounds:number; tool:string; signal?:AbortSignal; only?:boolean};
+  onResponse?:(finish:string,malformed:number)=>void;
+  /** Elapsed-time clock may exclude an explicit manual handoff. */
+  now?:()=>number;
+  /** One reminder if a provider returns prose instead of a structured decision. */
+  needsSubmission?: () => boolean;
   readOnlyTools?: string[];
   onEvent?: (event: ResearchEvent) => void;
   onPiEvent?: (event: AgentEvent) => void;
 }) {
-  const deadline = Date.now() + (options.maxElapsedMs ?? 60000);
+  const now=options.now??Date.now;
+  const deadline = now() + (options.maxElapsedMs ?? 60000);
   const maxRounds = options.maxRounds ?? 4;
   const maxCalls = options.maxCalls ?? 8;
   const maxToolResultChars = options.maxToolResultChars ?? 16000;
@@ -770,22 +784,30 @@ export async function runPiToolLoop(options: {
       keepModels: options.keepModels,
       maxTokens: options.maxTokens ?? 3200,
       thinking: options.thinking ?? 'disabled',
+      onResponse:options.onResponse,
       toolChoice: options.forceToolName
         ? () => ({ type: 'function', function: { name: options.forceToolName } })
         : undefined,
-      beforeRequest: () => {
+      beforeRequest: payload => {
         rounds++;
+        if(rounds===1&&options.firstToolName)payload.tool_choice={type:'function',function:{name:options.firstToolName}};
         if (rounds > maxRounds) throw new Error('本轮 Pi Agent 调用轮次已达上限。');
-        if (Date.now() >= deadline) throw new Error('本轮 Pi Agent 执行已超时。');
+        if(options.finishAfter && (rounds>options.finishAfter.rounds || options.finishAfter.signal?.aborted || (options.finishAfter.only && calls>=maxCalls))) {
+          payload.tool_choice={type:'function',function:{name:options.finishAfter.tool}};
+          if(options.finishAfter.only&&Array.isArray(payload.tools)){
+            payload.tools=payload.tools.filter(t=>t.function?.name===options.finishAfter?.tool);
+          }
+        }
+        if (now() >= deadline) throw new Error('本轮 Pi Agent 执行已超时。');
       },
     },
     agentOptions: {
       toolExecution: 'sequential',
       beforeToolCall: async ({ toolCall, args }) => {
-        if (Date.now() >= deadline) {
+        if (now() >= deadline) {
           return { block: true, reason: '执行已达时限，请基于已有信息收尾。' };
         }
-        if (calls >= maxCalls && toolCall.name !== options.forceToolName) {
+        if (calls >= maxCalls && toolCall.name !== options.forceToolName && toolCall.name !== options.finishAfter?.tool) {
           return { block: true, reason: '本轮工具调用次数已达上限，请直接总结或提交结果。' };
         }
         if (readOnlySet.has(toolCall.name)) {
@@ -843,6 +865,10 @@ export async function runPiToolLoop(options: {
   try {
     await agent.prompt(options.userPrompt);
     options.signal.throwIfAborted();
+    if (options.finishAfter && options.needsSubmission?.() && !agent.state.errorMessage && rounds < maxRounds && now() < deadline) {
+      await agent.prompt('尚未收到有效结果。根据已有资料继续，使用 '+options.finishAfter.tool+' 提交结构化结果。');
+      options.signal.throwIfAborted();
+    }
     return {
       rounds,
       calls,

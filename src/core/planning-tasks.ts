@@ -2,11 +2,11 @@ import type { AgentTask } from './agent-harness';
 import type { Check, Settings, Source, TripDraft } from './types';
 import { transportResearchLegs, visitRegions, type TransportResearchLeg } from './trip-route';
 import { factValidity, sourceTopic } from './evidence-freshness';
-import { hotelResearchPolicy, hotelResearchCoverage } from './hotel-research';
+import { hotelResearchCoverage } from './hotel-research';
 import { requiredPlaces } from './plan-consistency';
 import { transportResearchSlots } from './transport-service';
 
-type ResearchTask = AgentTask & { topic: string; terms: string[]; minimum?: number; transport?: TransportResearchLeg };
+type ResearchTask = AgentTask & { topic: string; terms: string[]; transport?: TransportResearchLeg };
 
 export function researchTasks(draft: TripDraft, nights: number, settings: Pick<Settings, 'searchEnabled' | 'hasAmapKey' | 'apiPolicy'>) {
   const tasks: ResearchTask[] = [];
@@ -18,9 +18,13 @@ export function researchTasks(draft: TripDraft, nights: number, settings: Pick<S
     const task = tasks.at(-1)!;
     task.transport = leg;
     task.acceptance = `已读正文的同一条班次同时列出${leg.from}至${leg.to}的方向、适用日期和起止时刻。${boundary ? `时刻应符合${boundary}要求。` : '日期应在旅行范围内。'}`;
+    if (leg.boundary === 'return') task.acceptance += '到站后另列返家接驳，含换乘与出站，须在' + draft.endTime + '前到家。票价与余票无当日证据时列为待核。';
+  }
+  for (const task of tasks.filter(t => t.topic === 'ticket')) {
+    task.acceptance += '核对出行日开放及停止入园时间、预约要求和票价。免费免预约景区与付费体验分列，余票未知时明确说明。';
   }
   for (const city of visitRegions(draft)) {
-    if (settings.searchEnabled) { add(`ticket:${city}`, `${city}景区与票务资料`, 'ticket', [city]); if (nights) { add(`hotel:${city}`, `${city}携程住宿资料`, 'hotel', [city]); const task = tasks.at(-1)!; task.minimum = hotelResearchPolicy(settings.apiPolicy).read; task.acceptance = `尽量阅读${task.minimum}家不同携程酒店详情后比较；同一家多个房型不算多家，未达到时保留真实候选并说明覆盖限制。`; } }
+    if (settings.searchEnabled) { add(`ticket:${city}`, `${city}景区与票务资料`, 'ticket', [city]); if (nights) { add(`hotel:${city}`, `${city}携程住宿资料`, 'hotel', [city]); const task = tasks.at(-1)!; task.acceptance = '阅读对应城市的携程酒店详情，比较与需求有关的房型、入住日期、价格与退改限制，明确缺失项。'; } }
     if (settings.hasAmapKey) add(`place:${city}`, `${city}主要地点`, 'map', [city]);
   }
   return tasks;
@@ -43,7 +47,8 @@ export function unfinishedResearch(tasks: ResearchTask[], sources: Source[], top
     if (task.transport) return !supportedLegs.has(task.id);
     if (task.topic === 'hotel') {
       const relevant = sources.filter(source => source.state === 'read' && !!source.content && /房型|大床|双床|床位|取消|退改|酒店地址/.test(source.content) && factValidity(source, 'price').fresh && task.terms.every(term => (source.title + source.content).includes(term)));
-      return hotelResearchCoverage(relevant).read < (task.minimum || 1);
+      // A comparison requires distinct properties. No quota by planning depth.
+      return hotelResearchCoverage(relevant).read < 2;
     }
     return !sources.some(source => {
       if (source.state !== 'read' || !factValidity(source, source.kind === 'map' ? 'coordinates' : 'rules').fresh) return false;

@@ -1,3 +1,7 @@
+import { ticketVenue, venueInfo } from '../core/admission';
+import { missingRequiredPlaces } from '../core/plan-consistency';
+import { reviewSuggestions, displaySummary, reviewChanges } from '../core/plan-review';
+import { walkInOnly } from '../core/booking-workbench';
 import { PreferenceReport } from './TravelPreferences';
 import PriceBasisDetails from './PriceBasisDetails';
 import { missingPlanDays } from '../core/planning-context';
@@ -9,6 +13,7 @@ import { prepareCompatibleTrip } from '../core/compatible-backup';
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CheckCircle2, ChevronRight, Circle, CircleAlert, Compass, Download, FileText, MessageSquare, Send, SlidersHorizontal, Ticket, TrainFront } from 'lucide-react';
 import { budgetKnownAmount, type AdjustmentRequest, type BookingSelection, type LocalScheduleEdit, type SavedTrip, type TransportSelection, type TravelPlan } from '../core/types';
 import { estimatedTotal, safeUrl } from '../core/validation';
+import MealChoices, { type MealAction } from './MealChoices';
 import { desktop, openExternal } from '../platform/bridge';
 import BudgetAllocation from './BudgetAllocation';
 import HotelChoices from './HotelChoices';
@@ -23,7 +28,8 @@ import { canRecoverOverview } from '../core/result-recovery';
 import DayRouteMap, { type LocatePlaces } from './RouteMap';
 import TripVersionHistory from './TripVersionHistory';
 import PaymentBudgetSummary from './PaymentBudgetSummary';
-import { tripBudgetOverview } from '../core/trip-budget';
+import { contingencyAmount } from '../core/budget-limits';
+import { tripBudgetOverview, transportBudgetAction } from '../core/trip-budget';
 import { bookingCostProjection } from '../core/booking-ledger';
 import { bookingRuleChecks, bookingRuleGroups, bookingRuleText } from '../core/booking-rule-evidence';
 import BookingRuleDetails from './BookingRuleDetails';
@@ -125,6 +131,9 @@ export function BookingList({ trip, onToggle, onError, onViewSources, onSelectHo
   const [selectionError, setSelectionError] = useState(''), [selectionBusy, setSelectionBusy] = useState(false);
   const bookings = trip.plan.bookings.filter(booking => booking.category !== 'hotel');
   const detail = bookings.find(booking => booking.id === detailId);
+  const venue = detail?.category === 'ticket' ? venueInfo(ticketVenue(detail),trip.sources) : undefined;
+  const slots = detail?.category === 'ticket' ? trip.plan.days.flatMap(d=>d.items.filter(i=>i.category==='sight' && i.bookingId===detail.id)
+    .map(i=>d.date+' · '+i.start+'–'+i.end)) : [];
   const groups = detail ? bookingRuleGroups(detail, trip.sources, { days: trip.plan.days }) : [];
   const closeDetail = () => { setDetailId(null); setSelectionError(''); };
   const external = (url: string) => openExternal(url).catch(() => onError('无法打开页面，请检查默认浏览器。'));
@@ -141,12 +150,22 @@ export function BookingList({ trip, onToggle, onError, onViewSources, onSelectHo
   return <div className="reservation-list">
     {includeHotels && trip.plan.bookings.some(booking => booking.category === 'hotel') && <details className="booking-hotel-folder"><summary>住宿安排与候选</summary><HotelChoices trip={trip} onSelect={onSelectHotel} onModify={onModify} onError={onError} onRefreshMedia={onRefreshMedia} onLocate={onLocate} onViewSources={onViewSources}/></details>}
     {bookings.map(booking => {
-      const Icon = booking.category === 'transport' ? TrainFront : Ticket, done = trip.bookedIds.includes(booking.id);
-      return <article className={`reservation-card ${done ? 'booked' : ''}`} key={booking.id}><span className="reservation-icon"><Icon size={21}/></span><div className="reservation-main"><span className={`priority ${booking.priority}`}>{priorityName[booking.priority]}</span><h3>{booking.title}</h3><p>{booking.channel || '渠道待核对'} · {booking.options.length ? `${booking.options.length} 个票种 / 候选` : '订购方式待补齐'}</p></div><div className="reservation-actions"><button className="secondary small" onClick={() => setDetailId(booking.id)}>查看详情<ChevronRight size={14}/></button><button className={`text-button ${done ? 'booked-text' : ''}`} aria-pressed={done} onClick={() => onToggle(booking.id)}>{done ? <CheckCircle2 size={14}/> : <Circle size={14}/>} {done ? '已预订' : '标记已订'}</button></div></article>;
+      const Icon = booking.category === 'transport' ? TrainFront : Ticket, done = trip.bookedIds.includes(booking.id), walkIn = !done && walkInOnly(booking);
+      return <article className={`reservation-card ${done ? 'booked' : ''}`} key={booking.id}><span className="reservation-icon"><Icon size={21}/></span><div className="reservation-main"><span className={`priority ${booking.priority}`}>{walkIn ? '免费 · 无需预约' : priorityName[booking.priority]}</span><h3>{booking.title}</h3><p>{booking.channel || '渠道待核对'} · {booking.options.length ? `${booking.options.length} 个票种 / 候选` : '订购方式待补齐'}</p></div><div className="reservation-actions"><button className="secondary small" onClick={() => setDetailId(booking.id)}>查看详情<ChevronRight size={14}/></button>{!walkIn && <button className={`text-button ${done ? 'booked-text' : ''}`} aria-pressed={done} onClick={() => onToggle(booking.id)}>{done ? <CheckCircle2 size={14}/> : <Circle size={14}/>} {done ? '已预订' : '标记已订'}</button>}</div></article>;
     })}
     {!bookings.length && !includeHotels && <div className="empty-small">本次还没有整理出门票或交通候选，可以继续查询。</div>}
     {detail && <DetailDrawer title={detail.title} subtitle="订购说明" onClose={closeDetail}>
       <span className={`priority ${detail.priority}`}>{priorityName[detail.priority]}</span>
+      {venue && <section className="review-note">
+        <strong>{slots.length ? slots.join('、') : '尚未关联游览时段'}</strong>
+        {venue.conflicting && <p>已读票价不一致，请核对出行日票种。</p>}
+        {Array.from(new Set([venue.hours,venue.closed,venue.reserve,venue.fare ?? venue.free].filter(Boolean).map(row=>row!.text))).map(text=>{
+          const row=[venue.hours,venue.closed,venue.reserve,venue.fare,venue.free].find(r=>r?.text===text);
+          const url=trip.sources.find(s=>s.id===row?.sourceId)?.url;
+          return <p key={text}>{text} {url && safeUrl(url) && <button className="text-button" onClick={()=>external(url)}>原文 <ArrowUpRight size={13}/></button>}</p>;
+        })}
+        <small>开放时间与票价以当日公告为准，预约余量请在购票渠道确认。</small>
+      </section>}
       <h3>什么时候订</h3><p>{bookingRuleText(groups, 'time', detail.when)}</p><h3>怎么订</h3><p>{bookingRuleText(groups, 'booking', detail.strategy)}</p>
       <BookingRuleDetails booking={detail} groups={groups} openSource={external}/>
       {selectionLocked && <p className="compact-notice">这项安排已预订或付款，请先核对订单与退改条件。</p>}
@@ -170,7 +189,7 @@ export function BookingList({ trip, onToggle, onError, onViewSources, onSelectHo
   </div>;
 }
 
-type Props = { initialTab?: string; backLabel?: string; trip: SavedTrip; saved: boolean; onBack: () => void; onEdit: () => void; onToggle: (id: string) => void; onExport: (format?: 'booklet' | 'markdown' | 'backup' | 'compatible', bookletOptions?: BookletOptions) => void; onModify: (instruction: string | AdjustmentRequest) => void; onLocalSchedule?: (edit: LocalScheduleEdit) => Promise<void>; onBookingSelection?: (selection: BookingSelection) => Promise<void>; onTransportEvidence?: (selection: TransportSelection) => Promise<void>; onSelectHotel: (id: string, index: number, segmentKey?: string) => void; onSaveHotel?: (input: UserHotelSelectionInput) => Promise<void>; onSearchHotels?: (segmentKey: string | undefined, signal: AbortSignal, onProgress: (progress: HotelSearchProgress) => void) => Promise<void>; onVerifyHotel?: (item: WorkspaceHotelItem, segmentKey: string | undefined, signal: AbortSignal) => Promise<void>; onRefreshMedia?: RefreshMedia; onRefreshWeather?: () => Promise<void>; onLocate?: LocatePlaces; onSynthesizeRouteGuide?: (dayIndex: number) => Promise<void>; onOpenAdvisor?: (dayIndex: number, focusPrompt?: string) => void; onError: (message: string) => void; onRecover?: () => void; onReviewHotels?: (segmentKey?: string) => Promise<void>; onPack: (item: string, checked: boolean) => Promise<void> };
+type Props = { initialTab?: string; backLabel?: string; trip: SavedTrip; saved: boolean; onBack: () => void; onEdit: () => void; onToggle: (id: string) => void; onExport: (format?: 'booklet' | 'markdown' | 'backup' | 'compatible', bookletOptions?: BookletOptions) => void; onModify: (instruction: string | AdjustmentRequest) => void; onLocalSchedule?: (edit: LocalScheduleEdit) => Promise<void>; onBookingSelection?: (selection: BookingSelection) => Promise<void>; onTransportEvidence?: (selection: TransportSelection) => Promise<void>; onSelectHotel: (id: string, index: number, segmentKey?: string) => void; onMeal?: MealAction; onSaveHotel?: (input: UserHotelSelectionInput) => Promise<void>; onSearchHotels?: (segmentKey: string | undefined, signal: AbortSignal, onProgress: (progress: HotelSearchProgress) => void) => Promise<void>; onVerifyHotel?: (item: WorkspaceHotelItem, segmentKey: string | undefined, signal: AbortSignal) => Promise<void>; onRefreshMedia?: RefreshMedia; onRefreshWeather?: () => Promise<void>; onLocate?: LocatePlaces; onSynthesizeRouteGuide?: (dayIndex: number) => Promise<void>; onOpenAdvisor?: (dayIndex: number, focusPrompt?: string) => void; onError: (message: string) => void; onRecover?: () => void; onReviewHotels?: (segmentKey?: string) => Promise<void>; onPack: (item: string, checked: boolean) => Promise<void> };
 
 type PlanTab = 'itinerary' | 'hotels' | 'tickets' | 'budget' | 'packing' | 'map' | 'sources';
 
@@ -184,7 +203,7 @@ function normalizeInitialTab(tab: string): PlanTab {
   return 'itinerary';
 }
 
-export default function PlanView({ initialTab = 'itinerary', backLabel = '我的旅行', trip, saved, onBack, onEdit, onToggle, onExport, onModify, onLocalSchedule, onBookingSelection, onTransportEvidence, onSelectHotel, onSaveHotel, onSearchHotels, onVerifyHotel, onError, onRefreshMedia, onRefreshWeather, onLocate, onSynthesizeRouteGuide, onOpenAdvisor, onRecover, onPack, onReviewHotels }: Props) {
+export default function PlanView({ initialTab = 'itinerary', backLabel = '我的旅行', trip, saved, onBack, onEdit, onToggle, onExport, onModify, onLocalSchedule, onBookingSelection, onTransportEvidence, onSelectHotel, onMeal, onSaveHotel, onSearchHotels, onVerifyHotel, onError, onRefreshMedia, onRefreshWeather, onLocate, onSynthesizeRouteGuide, onOpenAdvisor, onRecover, onPack, onReviewHotels }: Props) {
   const [tab, selectTab] = useState<PlanTab>(() => normalizeInitialTab(initialTab));
   const dayKey = `shitu.itinerary-day.${trip.id}`;
   const [dayIndex, selectDay] = useState(() => {
@@ -261,9 +280,15 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
   const selectedDayIndex = Math.max(0, Math.min(dayIndex, plan.days.length - 1));
   const checks = [...planChecksForDisplay(trip.checks).filter(check => !check.code?.startsWith('booking_rule_') && check.code !== 'hotel_quote_review' && check.code !== 'booking_price_conflict'), ...bookingRuleChecks(trip), ...hotelQuoteChecks(trip), ...bookingFareChecks(trip)];
   const timeline = useMemo(() => buildPreTripTimeline(trip, checks), [trip, checks]);
-  const day = plan.days[selectedDayIndex], pending = timeline.actionableChecks;
+  const day = plan.days[selectedDayIndex];
+  const pending = [...new Map([...timeline.actionableChecks,...trip.checks.filter(c=>c.severity==='error'||c.code==='route_time_missing')]
+    .map(c=>[c.message,c])).values()].sort((a,b)=>Number(b.severity==='error')-Number(a.severity==='error'));
+  const priority = pending.filter(c=>c.severity==='error'||c.code?.startsWith('ticket_session_')||c.code?.startsWith('diet_meal_'));
+  const secondary = pending.filter(c=>!priority.includes(c));
+  const suggestions=reviewSuggestions(trip);
+  const missingVisits = missingRequiredPlaces(plan, draft);
   const nonHotelBookings = plan.bookings.filter(b => b.category !== 'hotel');
-  const unbookedTicketCount = nonHotelBookings.filter(b => !trip.bookedIds.includes(b.id)).length;
+  const unbookedTicketCount = nonHotelBookings.filter(b => !trip.bookedIds.includes(b.id) && !walkInOnly(b)).length;
   const packedCount = plan.packing.filter(item => packingChanges.get(item)?.checked ?? trip.packedItems?.includes(item) ?? false).length;
   const dayStopInfoByItem = useMemo(() => {
     const map = new Map<TravelPlan['days'][number]['items'][number], { key: string; order: number }>();
@@ -295,6 +320,9 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
   ];
   const activeTab = tab === 'sources' ? sourceOrigin : tab;
   const demo = trip.kind === 'demo' && !saved;
+  const transportAction = transportBudgetAction(trip);
+  const reserve = contingencyAmount(plan);
+  const missingRows = plan.budget.filter(row => row.amount == null || row.incomplete || row.unpricedItems?.length);
   const knownRows = plan.budget.filter(row => budgetKnownAmount(row) > 0);
   const applyModification = (instruction: string | AdjustmentRequest) => { setPanel(null); onModify(instruction); };
   const dateRangeText = `${formatLocalDate(draft.startDate)} – ${formatLocalDate(draft.endDate, draft.startDate.slice(0, 4) !== draft.endDate.slice(0, 4))}`;
@@ -306,6 +334,22 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
     {trip.lastAdjustment && <AdjustmentResult record={trip.lastAdjustment} onRetry={onModify}/>}
   </>;
 
+  const renderChecks = (rows:typeof pending) => <div className="check-list">{rows.map((check, index) => {
+        const date = check.code?.startsWith('route_time_') || check.code?.startsWith('diet_meal_') || check.code?.startsWith('mobility_') || check.code?.startsWith('activity_opening_') || check.code?.startsWith('ticket_session_') ? check.scope?.split(':')[0] : check.code?.startsWith('night_') ? check.scope : check.code?.startsWith('fixed_event_')
+          ? draft.fixedCommitments?.find(item => item.id === check.scope)?.date ?? check.scope : undefined;
+        const affectedDay = date ? plan.days.findIndex(item => item.date === date) : -1;
+        return <p key={index} className={check.severity}>
+          <CircleAlert size={16}/>
+          <span>{check.message}
+            {(check.code?.startsWith('booking_rule_') || check.code === 'booking_price_conflict') && check.scope && <button className="text-button" onClick={() => {
+              setBookingFocus(previous => ({ id: check.scope!, request: (previous?.request ?? 0) + 1 })); setPanel(null); setTab('tickets');
+            }}>{check.code === 'booking_price_conflict' ? '查看票价原文' : '查看这项规则'}<ArrowRight size={14}/></button>}
+            {affectedDay >= 0 && <button className="text-button" onClick={() => {
+              setPanel(null); setDayIndex(affectedDay); setTab('itinerary');
+            }}>查看当日日程<ArrowRight size={14}/></button>}
+          </span>
+        </p>;
+      })}</div>;
   return <div className={`release-trip detail-page visual-plan monograph-studio tab-${tab}`}>
     {/* Unified Trip Top Bar — Instant Switching Between Split Itinerary & Full-Width Sub-Views */}
     <div className="med-trip-subbar">
@@ -367,10 +411,10 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
                 </button>
               )}
               <button type="button" onClick={() => setTab('budget')}>
-                预计 {displayTotal}{excess ? `（超预算 ${money(excess)}）` : ''}
+                {unknown ? '已估部分' : '预计'} {displayTotal}{excess ? `（超预算 ${money(excess)}）` : ''}
               </button>
             </div>
-            {plan.summary && <p className="travel-editorial-lead">{plan.summary}</p>}
+            {plan.summary && <p className="travel-editorial-lead">{displaySummary(plan)}</p>}
           </header>
 
           <PreferenceReport draft={draft} plan={plan}/>
@@ -439,6 +483,7 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
                         </div>
                       </button>
                     </div>
+                    {item.category==='meal' && onMeal && <MealChoices key={trip.id+day.date+item.start} trip={trip} date={day.date} index={index} act={onMeal}/>}
                     {showTransitBridge && (
                       <div className="med-bridge-row">
                         <button type="button" className="inline-transit-bridge" onClick={() => { if (window.innerWidth < 1024) setTab('map'); }}>
@@ -514,7 +559,7 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
                 <h1>交通与门票预订</h1>
               </div>
               <span className="med-subpage-stat">
-                {unbookedTicketCount > 0 ? `尚有 ${unbookedTicketCount} 项待订` : '已全部标记预订'}
+                {unbookedTicketCount > 0 ? `尚有 ${unbookedTicketCount} 项待订` : '暂无待订项目'}
               </span>
             </header>
             <BookingList
@@ -546,15 +591,22 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
               <div className="med-budget-summary-col">
                 <div className="visual-budget-heading">
                   <div>
-                    <span>{hard && unknown ? '已算入费用' : '全程预计费用'}</span>
+                    <span>{unknown ? '已估部分' : '全程预计费用'}</span>
                     <strong className={excess ? 'over-budget' : ''}>{displayTotal}</strong>
                     <small>{unknown ? `尚有 ${unknown} 项待补价` : `${hard ? '预算上限' : '预算'} ${money(ceiling)}`}</small>
                   </div>
                   <div>
-                    <span>{excess ? '超出预算' : '预算余量'}</span>
-                    <b>{money(excess || (hard && unknown ? ceiling : ceiling - total))}</b>
+                    <span>{excess ? (unknown ? '至少超出' : '超出预算') : unknown ? '预算余量待核' : '预算余量'}</span>
+                    <b>{unknown && !excess ? '—' : money(excess || ceiling - total)}</b>
                   </div>
                 </div>
+                {reserve > 0 && <small>{hard ? `机动预留 ${money(reserve)}，不计入支出上限。` :
+                  `总额含机动预留 ${money(reserve)}，其余已估费用 ${money(total - reserve)}。`}</small>}
+                {unknown > 0 && <div className="compact-notice" role="status">
+                  {missingRows.length ? missingRows.map(row => row.category).join('、') + '尚未计全。' : '还有费用待核对。'}
+                  {missingRows.some(row => /住宿|酒店/.test(row.category)) && <button className="text-button" onClick={() => setTab('hotels')}>选择住宿</button>}
+                  {missingRows.some(row => /交通|门票|景区/.test(row.category)) && <button className="text-button" onClick={() => setTab('tickets')}>核对交通与门票</button>}
+                </div>}
                 <div className="expense-stack" aria-label="各类费用占比">
                   {knownRows.map((row, index) => (
                     <span key={index} style={{ width: `${budgetKnownAmount(row) / Math.max(1, chartTotal) * 100}%`, background: budgetColors[index % budgetColors.length] }} title={`${row.category} ${money(budgetKnownAmount(row))}`} />
@@ -564,7 +616,7 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
                 <div className="med-budget-actions-box">
                   <h3>预算调优</h3>
                   <div className="budget-actions">
-                    {(plan.budgetActions.length ? plan.budgetActions : [
+                    {(transportAction ? [transportAction, ...plan.budgetActions.filter(a=>!/车次|铁路|交通|机票|航班|返程|去程/.test(a.title))] : plan.budgetActions.length ? plan.budgetActions : [
                       { title: '比较更经济的酒店方案', saving: null, tradeoff: '可能需要扩大住宿区域，重新核对通勤时间。', instruction: '保留日期、必去景点和已订项目，比较更经济的酒店和房型，说明节省和通勤代价。' },
                       { title: '减少可选付费项目', saving: null, tradeoff: '保留必去景点，用免费或低价体验替换可选项目。', instruction: '保留必去景点、日期和已订项目，比较免费或低价景点的替代方案，给出费用与体验取舍。' },
                     ]).map((action, index) => (
@@ -664,23 +716,27 @@ export default function PlanView({ initialTab = 'itinerary', backLabel = '我的
     />}
     {panel === 'adjust' && <DetailDrawer title="深度调整这次旅行" subtitle="保留已有安排，重新查证并优化" onClose={() => setPanel(null)}><p>适合换酒店、改多日日期或补充票务规则；单日轻量改稿推荐使用右上角「旅行顾问」。</p><form className="adjustment-form" onSubmit={event => { event.preventDefault(); if (adjustment.trim()) applyModification(adjustment.trim()); }}><label className="field"><span>想怎样调整</span><textarea aria-label="行程修改要求" rows={5} value={adjustment} maxLength={2000} onChange={event => setAdjustment(event.target.value)} placeholder="例如：保留拙政园，比较两家地铁站附近、可免费取消的酒店……"/></label><button className="primary full" disabled={!adjustment.trim()}><Send size={15}/>继续查询并调整</button></form><div className="drawer-shortcuts"><button onClick={() => applyModification({ operation: 'hotel_evidence', instruction: '补查当前酒店候选指定日期的房型、含税报价与免费取消条件。' })}>补查酒店房型<ChevronRight size={15}/></button><button onClick={() => applyModification({ operation: 'booking_evidence', category: 'ticket', instruction: '阅读景区官方购票页面，核实票种、预约、放票和退改规则，保留原票种、费用与每日安排。' })}>补查门票规则<ChevronRight size={15}/></button><button onClick={() => applyModification('保留必去景点与已订项目，减少不必要的赶路和换乘，让每天安排更轻松。')}>把行程放轻松<ChevronRight size={15}/></button></div></DetailDrawer>}
     {panel === 'checks' && <DetailDrawer title="行前提醒" subtitle={pending.length ? `${pending.length} 项待留意` : '一切顺畅'} onClose={() => setPanel(null)}>
-      {pending.length === 0 ? <p className="compact-notice">当前没有需要额外处理的冲突事项。</p> : <div className="check-list">{pending.map((check, index) => {
-        const date = check.code?.startsWith('route_time_') || check.code?.startsWith('diet_meal_') || check.code?.startsWith('mobility_') || check.code?.startsWith('activity_opening_') || check.code?.startsWith('ticket_session_') ? check.scope?.split(':')[0] : check.code?.startsWith('night_') ? check.scope : check.code?.startsWith('fixed_event_')
-          ? draft.fixedCommitments?.find(item => item.id === check.scope)?.date ?? check.scope : undefined;
-        const affectedDay = date ? plan.days.findIndex(item => item.date === date) : -1;
-        return <p key={index} className={check.severity}>
-          <CircleAlert size={16}/>
-          <span>{check.message}
-            {(check.code?.startsWith('booking_rule_') || check.code === 'booking_price_conflict') && check.scope && <button className="text-button" onClick={() => {
-              setBookingFocus(previous => ({ id: check.scope!, request: (previous?.request ?? 0) + 1 })); setPanel(null); setTab('tickets');
-            }}>{check.code === 'booking_price_conflict' ? '查看票价原文' : '查看这项规则'}<ArrowRight size={14}/></button>}
-            {affectedDay >= 0 && <button className="text-button" onClick={() => {
-              setPanel(null); setDayIndex(affectedDay); setTab('itinerary');
-            }}>查看当日日程<ArrowRight size={14}/></button>}
-          </span>
-        </p>;
-      })}</div>}
-      {timeline.systemNotes.length > 0 && <details className="check-info-group"><summary>补充说明 · {timeline.systemNotes.length} 项</summary><div className="check-list">{timeline.systemNotes.map((check, index) => <p key={index} className="info"><CheckCircle2 size={16}/><span>{check.message}</span></p>)}</div></details>}
+      {!demo && missingVisits.length > 0 && <div className="review-note">
+        <strong>还没排进日程 · {missingVisits.join('、')}</strong>
+        <p>可先让助手跨天调整，或返回旅行需求修改必去清单。</p>
+        <button className="text-button" onClick={() => {
+          setAdjustment('请保留已订项目和已排好的必去景点，按往返时间跨天调整，优先让可选景点让位，补上' + missingVisits.join('、') + '。若仍放不下，请说明取舍。');
+          setPanel('adjust');
+        }}>调整路线 <ChevronRight size={14}/></button>
+        <button className="text-button" onClick={onEdit}>修改需求</button>
+      </div>}
+      {reviewChanges(trip).map((line,i)=><p className="review-note" key={i}>已为路程留出时间 · {line}</p>)}
+      {suggestions.map((line,i)=><div className="review-note" key={'advice'+i}>
+        <strong>建议 · 尚未改动</strong><p>{line}</p>
+        <button className="text-button" onClick={()=>{setAdjustment('请评估以下建议，保留已订项目和必去地点，先确认可行性。'+line);setPanel('adjust');}}>编辑调整要求 <ChevronRight size={14}/></button>
+      </div>)}
+      {trip.research?.filter(e=>e.tool==='review_admission').slice(-1).map(e=><p className="review-note" key={e.id}>{e.detail} · {e.result}</p>)}
+      {pending.length===0&&<p className="compact-notice">当前没有需要额外处理的冲突事项。</p>}
+      {!!priority.length&&renderChecks(priority)}
+      {!!secondary.length&&(priority.length||suggestions.length||secondary.length>4
+        ? <details className="check-info-group"><summary>出发前确认 · {secondary.length} 项</summary>{renderChecks(secondary)}</details>
+        : renderChecks(secondary))}
+      {import.meta.env.DEV && timeline.systemNotes.length > 0 && <details className="check-info-group"><summary>补充说明 · {timeline.systemNotes.length} 项</summary><div className="check-list">{timeline.systemNotes.map((check, index) => <p key={index} className="info"><CheckCircle2 size={16}/><span>{check.message}</span></p>)}</div></details>}
       <button className="secondary full" onClick={() => { setPanel(null); setTab('sources'); }}>查看参考网页<ArrowRight size={15}/></button>
     </DetailDrawer>}
     {panel === 'compatible' && <DetailDrawer title="导出旧版兼容副本" subtitle="行程数据格式 2" onClose={() => setPanel(null)}>

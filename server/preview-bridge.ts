@@ -255,12 +255,13 @@ export function previewBridge(bridgeOptions: { directory?: string; offline?: boo
       if (!amapKey) throw new Error('请先配置高德 Web 服务 Key');
       let path: string, params: Record<string, string>;
       if (operation === 'amap_poi') {
-        const data = z.object({ keywords: z.string().max(100), city: z.string().max(60), extensions: z.enum(['base', 'all']).optional() }).parse(payload);
-        path = '/v3/place/text'; params = { keywords: data.keywords, city: data.city, citylimit: data.city === '全国' ? 'false' : 'true', offset: '5', extensions: data.extensions || 'base' };
+        const data = z.object({ offset:z.number().int().min(1).max(25).optional(), types:z.string().max(60).regex(/^[0-9|]+$/).optional(), keywords: z.string().max(100), city: z.string().max(60), extensions: z.enum(['base', 'all']).optional() }).parse(payload);
+        path = '/v3/place/text'; params = { keywords: data.keywords, city: data.city, citylimit: data.city === '全国' ? 'false' : 'true', offset: String(data.offset||5), ...(data.types?{types:data.types}:{}), extensions: data.extensions || 'base' };
       } else if (operation === 'amap_nearby') {
-        const data = z.object({ keywords: z.string().min(2).max(100), location: z.string().regex(/^-?\d{1,3}(\.\d+)?,\s*-?\d{1,2}(\.\d+)?$/) }).parse(payload);
+        const data = z.object({ keywords: z.string().min(2).max(100), extensions: z.enum(['base', 'all']).optional(), location: z.string().regex(/^-?\d{1,3}(\.\d+)?,\s*-?\d{1,2}(\.\d+)?$/) }).parse(payload);
         const category = ({ 餐饮: '050000', 美食: '050000', 餐厅: '050000', 吃饭: '050000', 酒店: '100000', 住宿: '100000', 停车场: '150900' } as Record<string, string>)[data.keywords];
-        path = '/v3/place/around'; params = { location: data.location, ...(category ? { types: category } : { keywords: data.keywords }), radius: '1000', sortrule: 'distance', offset: '5', extensions: 'base' };
+        const dining = data.extensions === 'all';
+        path = '/v3/place/around'; params = { location: data.location, ...(category ? { types: category } : { keywords: data.keywords }), radius: dining ? '1500' : '1000', sortrule: dining ? 'weight' : 'distance', offset: dining ? '25' : '5', extensions: dining ? 'all' : 'base' };
       } else if (operation === 'amap_geocode') {
         const data = z.object({ address: z.string().min(1).max(160), city: z.string().min(1).max(160) }).parse(payload);
         path = '/v3/geocode/geo'; params = data;

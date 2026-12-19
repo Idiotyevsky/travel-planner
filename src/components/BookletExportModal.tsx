@@ -61,7 +61,7 @@ export default function BookletExportModal({
             </button>
           </div>
           <p className="booklet-sidebar-lead">
-            左侧自由勾选内容，右侧实时预览。支持直接打印为 A4 PDF，或保存为离线网页带出门看。
+            实时预览新版排版。旧折页不会自动更新，重新下载即可保留新版。
           </p>
 
           <div className="booklet-options" role="group" aria-label="折页包含内容">
@@ -93,7 +93,7 @@ export default function BookletExportModal({
               <Printer size={15} aria-hidden /> 打印 / 另存为 PDF
             </button>
             <button type="button" className="secondary full" onClick={() => onDownloadHtml(options)}>
-              <Download size={15} aria-hidden /> 下载离线折页 (.html)
+              <Download size={15} aria-hidden /> 保存离线折页 (.html)
             </button>
             <button type="button" className="text-button booklet-md-btn" onClick={onDownloadMarkdown}>
               <FileText size={14} aria-hidden /> 改为导出纯文本 Markdown
@@ -107,6 +107,7 @@ export default function BookletExportModal({
               ref={iframeRef}
               title="行旅折页实时预览"
               className="booklet-preview-iframe"
+              sandbox="allow-same-origin allow-modals"
               srcDoc={previewHtml}
             />
           </div>

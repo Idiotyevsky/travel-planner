@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { missingRequiredPlaces, routePriorities } from './plan-consistency';
 import { demoTrip } from './demo';
 import { extractRequirements, generateTrip, resolveTripAdjustment, verifyBookingEvidence } from './agent';
 import { planSchema, type Settings, type Source } from './types';
@@ -39,6 +40,37 @@ describe('旅行 Agent 结果保留与实际工具调度', () => {
     expect(request).toHaveBeenCalledTimes(2);
     expect(trip.plan.days.some(day => day.items.some(item => item.category === 'sight' && item.location === '灵隐寺'))).toBe(true);
     expect(trip.checks.some(check => check.message.includes('必去地点尚未落实'))).toBe(false);
+  });
+  it('抵达日不可用时跨日补回两个必去，保留第一次修正的成果', async () => {
+    const {draft,plan} = demoTrip();
+    const must = ['成都杜甫草堂博物馆','四川博物院'];
+    draft.mustVisit = must.join('、');
+    draft.notes = ['有空想去（顺路优先，时间不足可省略）：熊猫基地','【已确认初稿】',
+      draft.startDate+' 成都 '+must.join(' → '),'【/路线初稿】'].join('\n');
+    expect(routePriorities(draft)).toMatchObject({optional:['熊猫基地'],preferredDays:[{must}]});
+    request.mockResolvedValueOnce(completion(plan));
+    for (const [index,name] of must.entries()) {
+      const day = structuredClone(plan.days[index + 1]);
+      const sight = day.items.find(i=>i.category==='sight')!;
+      sight.location = name;
+      sight.title = '参观'+name;
+      request.mockResolvedValueOnce(completion({days:[day]}));
+    }
+    const trip = await generateTrip(draft,settings,new AbortController().signal,()=>{});
+    expect(missingRequiredPlaces(trip.plan,draft)).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+  it('不能用两个新必去换掉已安排的必去，即使错误总数下降', async () => {
+    const {draft,plan} = demoTrip();
+    draft.mustVisit = '甲公园、乙公园、丙公园';
+    plan.days[0].items.find(i=>i.category==='sight')!.location = '甲公园';
+    const revised = structuredClone(plan.days);
+    revised[0].items.find(i=>i.category==='sight')!.location = '乙公园';
+    revised[1].items.find(i=>i.category==='sight')!.location = '丙公园';
+    request.mockResolvedValueOnce(completion(plan)).mockResolvedValueOnce(completion({days:revised}));
+    const trip = await generateTrip(draft,settings,new AbortController().signal,()=>{});
+    expect(missingRequiredPlaces(trip.plan,draft)).toEqual(['乙公园','丙公园']);
+    expect(request).toHaveBeenCalledTimes(2);
   });
   it('主规划 Agent 也能按已观察地点查询附近服务，不能编造坐标', async () => {
     const session = new ResearchSession({ ...settings, hasAmapKey: true }, new AbortController().signal, () => {});
