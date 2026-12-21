@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const videoPath = path.join(__dirname, '..', 'docs', 'media', 'shitu-soulway-promo.mp4');
+const videoPath = path.join(__dirname, 'shitu-soulway-promo.mp4');
 const ffmpegBin = path.join(__dirname, 'tools', 'ffmpeg.exe');
 
 const audioInput = process.argv[2];
