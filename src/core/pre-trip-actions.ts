@@ -1,3 +1,4 @@
+import { tripWeatherRows } from './weather-evidence';
 import type { Check, SavedTrip, TravelPlan } from './types';
 
 export type PreTripPhase = 'now' | 'week_before' | 'eve';
@@ -58,7 +59,7 @@ export function buildPreTripTimeline(trip: SavedTrip, checks: Check[]): PreTripT
       phase: booking.category === 'ticket' ? 'week_before' : 'now',
       kind: 'booking',
       title: booking.title,
-      detail: detailParts.join(' · ') || (booking.category === 'hotel' ? '核对入住日期与取消政策' : booking.category === 'transport' ? '核对班次时刻与余票' : '确认预约时段与入园条件'),
+      detail: detailParts.join(' · ') || (booking.category === 'hotel' ? '确认入住日期与退改政策' : booking.category === 'transport' ? '留意班次时刻与购票时间' : '留意开放时段与预约方式'),
       done,
       bookingId: booking.id,
       category: booking.category,
@@ -86,7 +87,8 @@ export function buildPreTripTimeline(trip: SavedTrip, checks: Check[]): PreTripT
     });
   }
 
-  const hasWeather = trip.sources.some(source => source.kind === 'weather' && source.weatherForecast);
+  const upcoming = tripWeatherRows(trip).filter(row=>row.status!=='past');
+  const hasWeather = upcoming.length>0 && upcoming.every(row=>row.status==='forecast' && !row.trend);
   eve.push({
     id: 'weather:check',
     phase: 'eve',

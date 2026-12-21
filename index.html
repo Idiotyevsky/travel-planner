@@ -4,17 +4,56 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#fbf8f3" />
-    <meta name="description" content="拾途旅行助手。规划行程、路线图解、行前清单与费用预算。" />
-    <title>拾途 · 旅行助手</title>
+    <meta name="description" content="拾途 · Soulway — 规划行程、路线图解、行前准备与旅行预算。" />
+    <title>拾途 · Soulway</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" as="image" href="/illustrations/mediterranean-hero.jpg" />
     <style>
-      .initial-startup { position: fixed; inset: 0; display: grid; place-content: center; gap: 10px; background: #fbf8f3; color: #1f2d3a; text-align: center; }
-      .initial-startup strong { font: 600 36px/1.2 'Palatino Linotype', 'Garamond', 'Noto Serif SC', Georgia, serif; letter-spacing: 0.14em; }
-      .initial-startup span { font: italic 14px/1.4 'Garamond', 'Palatino Linotype', 'Noto Serif SC', serif; color: #7c8892; letter-spacing: 0.08em; }
+      html, body, #root { margin: 0; width: 100%; min-height: 100%; background: #fbf8f3; }
+      .initial-startup {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: clamp(14px, 1.8vmin, 20px);
+        background: radial-gradient(circle at 50% 44%, #fdf9f1 0%, #fbf8f3 58%, #f5efe4 100%);
+        color: #1f2d3a;
+        text-align: center;
+        box-sizing: border-box;
+      }
+      .initial-startup svg {
+        width: clamp(76px, 9.2vmin, 108px);
+        height: auto;
+      }
+      .initial-startup strong {
+        font: 600 clamp(32px, 4.2vmin, 46px)/1.2 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+        letter-spacing: 0.24em;
+        padding-left: 0.24em;
+      }
+      .initial-startup span {
+        font: 500 clamp(11px, 1.3vmin, 13.5px)/1.4 'Cormorant Garamond', 'Palatino Linotype', Georgia, serif;
+        color: #8c7b69;
+        letter-spacing: 0.42em;
+        padding-left: 0.42em;
+      }
     </style>
   </head>
   <body>
-    <div id="root"><div class="initial-startup" role="status"><strong>拾途</strong><span>正在读取旅行</span></div></div>
+    <div id="root">
+      <div class="initial-startup" role="status">
+        <svg width="68" height="84" viewBox="0 0 88 108" fill="none" aria-hidden="true">
+          <rect x="6" y="6" width="76" height="96" rx="18" fill="#173D5C" opacity="0.06"/>
+          <path d="M22 86V42a22 22 0 0 1 44 0v44Z" stroke="#1B476B" stroke-width="2.4" opacity="0.28"/>
+        </svg>
+        <strong>拾途</strong>
+        <span>SOULWAY</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

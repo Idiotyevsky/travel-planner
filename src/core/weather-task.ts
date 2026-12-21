@@ -1,6 +1,39 @@
 import type { ApiSession } from './api-session';
 import type { Progress, SavedTrip } from './types';
-import { observedWeather, tripWeatherRows, weatherCityCode, weatherCityKey, weatherProviderUrl } from './weather-evidence';
+import { observedWeather, observedMeteo, weatherPoint, weatherLeadDays, meteoUrl, tripWeatherRows, weatherCityCode, weatherCityKey, weatherProviderUrl, type WeatherForecast } from './weather-evidence';
+
+type WeatherService = Pick<ApiSession, 'request' | 'observationTime' | 'availableServices'>;
+
+export async function queryWeather(city:string, session:WeatherService, signal:AbortSignal, dates?:string[], now=Date.now()) {
+  const stage='weather';
+  const results: {forecast:WeatherForecast; time:string}[]=[];
+  const geo=await session.request('amap_geocode',{address:city,city},signal,{stage});
+  const code=weatherCityCode(geo,city);
+  signal.throwIfAborted();
+  if (!code) return results;
+  const point=weatherPoint(geo,city,code);
+  const needsLong=!dates || dates.some(date=>weatherLeadDays(date,now)>3);
+  const needsNear=!dates || dates.some(date=>weatherLeadDays(date,now)<=3);
+  const channels: ('open_meteo'|'amap_weather')[] = needsLong && (!needsNear || session.availableServices()<2)
+    ? ['open_meteo','amap_weather'] : ['amap_weather','open_meteo'];
+  for (const channel of channels) {
+    signal.throwIfAborted();
+    if (session.availableServices()<1) break;
+    if (channel==='open_meteo' && !point) continue;
+    if (channel==='amap_weather' && !needsNear) continue;
+    if (dates && dates.every(date=>results.some(r=>r.forecast.days.some(d=>d.date===date)))) break;
+    const payload=channel==='open_meteo' ? point! : {city:code};
+    try {
+      const value=await session.request(channel,payload,signal,{stage});
+      signal.throwIfAborted();
+      const time=session.observationTime(channel,payload);
+      if (!time) continue;
+      const forecast=channel==='open_meteo' ? observedMeteo(value,city,code,point!,time) : observedWeather(value,city,code,time);
+      if (forecast) results.push({forecast,time});
+    } catch { signal.throwIfAborted(); }
+  }
+  return results;
+}
 
 /** The itinerary is final before these optional, metered queries are made. */
 export async function collectTripWeather(trip: SavedTrip, session: Pick<ApiSession, 'request' | 'observationTime' | 'availableServices'>, signal: AbortSignal,
@@ -11,34 +44,23 @@ export async function collectTripWeather(trip: SavedTrip, session: Pick<ApiSessi
   for (const [key, city] of cities) {
     signal.throwIfAborted();
     if (current.sources.length >= 200 || session.availableServices() < 2) break;
-    const address = { address: city, city };
-    const stage = 'weather';
-    progress({ text: '核对出行天气', detail: city, phase: 'checking' });
-    let observed: ReturnType<typeof observedWeather>;
-    let time: string | undefined;
-    try {
-      const code = weatherCityCode(await session.request('amap_geocode', address, signal, { stage }), city);
-      if (!code) continue;
-      const payload = { city: code };
-      const value = await session.request('amap_weather', payload, signal, { stage });
-      time = session.observationTime('amap_weather', payload);
-      if (time) observed = observedWeather(value, city, code, time);
-    } catch {
-      signal.throwIfAborted();
-      continue;
+    progress({text:'核对出行天气',detail:city,phase:'checking'});
+    const dates=rows.filter(row=>weatherCityKey(row.city)===key).map(row=>row.date);
+    let reports;
+    try { reports=await queryWeather(city,session,signal,dates,now); }
+    catch { signal.throwIfAborted(); continue; }
+    for (const {forecast,time} of reports) {
+      if (current.sources.length>=200) break;
+      if (!dates.some(date=>forecast.days.some(d=>d.date===date))) continue;
+      if (current.sources.some(s=>s.weatherForecast?.adcode===forecast.adcode && s.weatherForecast?.provider===forecast.provider && s.weatherForecast?.issuedAt===forecast.issuedAt)) continue;
+      const source={
+        id: `weather-${crypto.randomUUID()}`, title: `${city}出行预报`, url:forecast.provider?meteoUrl:weatherProviderUrl, queriedAt:time,
+        kind:'weather' as const, state:'read' as const, engine:forecast.provider?'Open-Meteo':'高德 Web 服务', weatherForecast:forecast,
+        excerpt:`覆盖日期 ${forecast.days.map(d=>d.date).join('、')}`, content:JSON.stringify(forecast),
+      };
+      current={...current,sources:[...current.sources,source]};
+      await checkpoint(current);
     }
-    if (!observed || !time) continue;
-    const forecast = observed;
-    if (!rows.some(row => weatherCityKey(row.city) === key && forecast.days.some(day => day.date === row.date))) continue;
-    if (current.sources.some(source => source.queriedAt === time && source.weatherForecast?.adcode === forecast.adcode && source.weatherForecast?.issuedAt === forecast.issuedAt)) continue;
-    const source = {
-      id: `weather-${crypto.randomUUID()}`, title: `${observed.city}短期预报`, url: weatherProviderUrl, queriedAt: time,
-      kind: 'weather' as const, state: 'read' as const, engine: '高德 Web 服务', weatherForecast: observed,
-      excerpt: `覆盖日期 ${observed.days.map(day => day.date).join('、')}`,
-      content: JSON.stringify(observed, null, 2),
-    };
-    current = { ...current, sources: [...current.sources, source] };
-    await checkpoint(current);
   }
   return current;
 }

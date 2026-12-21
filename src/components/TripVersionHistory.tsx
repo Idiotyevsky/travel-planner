@@ -66,7 +66,7 @@ export default function TripVersionHistory({ tripId, onClose, onExport }: { trip
       <label className="field"><span>选择保存版本</span><select value={revision ?? ''} onChange={event => setRevision(Number(event.target.value))}>
         {revision === undefined && <option value="" disabled>没有可读取的版本</option>}
         {versions.map(version => <option key={version.revision} value={version.revision} disabled={!version.readable}>
-          第 {version.revision} 版 · {kindLabel[version.kind]} · {versionDate(version.updatedAt)}{version.specVersion == null ? '' : ` · 需求第 ${version.specVersion} 版`}{version.readable ? '' : ' · 格式待核对'}
+          第 {version.revision} 版 · {kindLabel[version.kind]} · {versionDate(version.updatedAt)}{version.specVersion == null ? '' : ` · 需求第 ${version.specVersion} 版`}{version.readable ? '' : ' · 暂不可读'}
         </option>)}
       </select></label>
       {visibleDetail?.error ? <p role="alert">{visibleDetail.error}</p> : snapshot ? <section className="drawer-section">
@@ -82,7 +82,7 @@ export default function TripVersionHistory({ tripId, onClose, onExport }: { trip
         </>}
         <h3>保存时的费用</h3>
         <dl className="drawer-facts">{snapshot.plan.budget.map((row, index) => <div key={index}>
-          <dt>{row.category}</dt><dd>{row.amount === null ? `${row.items?.length ? `已知 ${money(budgetKnownAmount(row))} · ` : ''}有金额待估算` : money(row.amount)}</dd>
+          <dt>{row.category}</dt><dd>{row.amount === null ? `${row.items?.length ? `已知 ${money(budgetKnownAmount(row))} · ` : ''}有金额待查` : money(row.amount)}</dd>
         </div>)}</dl>
         {onExport && (snapshot.schemaVersion ?? 1) <= tripSchemaVersion && <button className="secondary" disabled={exporting} onClick={async () => {
           setExporting(true);

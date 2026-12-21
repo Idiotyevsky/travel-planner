@@ -1,13 +1,49 @@
-use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
+use std::{fs, path::PathBuf, sync::{Arc, atomic::{AtomicU8, Ordering}}};
 use reqwest::Url;
 use serde_json::{json, Value};
-use tauri::{webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tokio::{sync::Mutex, time::{sleep, Duration}};
+use tauri::{webview::NewWindowResponse, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tokio::{sync::Mutex, time::{sleep, Duration, Instant}};
 
 pub struct Xiaohongshu(pub Mutex<()>);
 
 const LABEL: &str = "xiaohongshu-account";
 const HOME: &str = "https://www.xiaohongshu.com/explore";
+
+fn profile_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_local_data_dir().map_err(|_| "无法打开本机目录")?.join("xhs-webview"))
+}
+
+fn status_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_local_data_dir().map_err(|_| "无法打开本机目录")?.join("xhs-session.json"))
+}
+
+fn read_cached_status(app: &AppHandle) -> Result<Value, String> {
+    let has_profile = profile_dir(app)?.is_dir();
+    let saved = fs::read_to_string(status_file(app)?).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let now = crate::research::chrono_time();
+    let prior = saved.as_ref().and_then(|v| v["status"].as_str()).filter(|s| ["signed_in", "signed_out", "takeover", "blocked", "unknown"].contains(s));
+    let checked_at = saved.as_ref().and_then(|v| v["checkedAt"].as_str()).filter(|v| v.parse::<u64>().is_ok());
+    let fresh = checked_at.and_then(|v| v.parse::<u64>().ok()).zip(now.parse::<u64>().ok()).is_some_and(|(c, n)| c <= n && n - c < 300);
+    Ok(json!({
+        "status": if !has_profile { "not_connected" } else { prior.unwrap_or("unchecked") },
+        "checkedAt": if has_profile { checked_at } else { None },
+        "stale": !has_profile || !fresh,
+    }))
+}
+
+fn save_cached_status(app: &AppHandle, status: &str) -> Result<Value, String> {
+    let response = json!({
+        "status": status,
+        "checkedAt": crate::research::chrono_time(),
+        "stale": false,
+    });
+    if let Ok(path) = status_file(app) {
+        if let Ok(bytes) = serde_json::to_vec(&response) {
+            let _ = fs::write(path, bytes);
+        }
+    }
+    Ok(response)
+}
 
 fn allowed(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
@@ -78,15 +114,11 @@ fn open_window(app: &AppHandle, automatic: bool, initial_url: Url, blocked: Arc<
         }
         return Ok(window);
     }
-    let profile = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "无法打开本机目录")?
-        .join("xhs-webview");
-    std::fs::create_dir_all(&profile).map_err(|_| "无法创建小红书浏览目录")?;
+    let profile = profile_dir(app)?;
+    fs::create_dir_all(&profile).map_err(|_| "无法创建小红书浏览目录")?;
     let handle = app.clone();
     let target_label = label.clone();
-    WebviewWindowBuilder::new(app, label, WebviewUrl::External(initial_url))
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(initial_url))
         .title("拾途 · 小红书 ｜ 如需登录请在此完成，完成后回到拾途")
         .visible(!automatic)
         .focused(!automatic)
@@ -114,7 +146,18 @@ fn open_window(app: &AppHandle, automatic: bool, initial_url: Url, blocked: Arc<
             NewWindowResponse::Deny
         })
         .build()
-        .map_err(|_| "无法启动小红书窗口".into())
+        .map_err(|_| "无法启动小红书窗口".to_string())?;
+    if !automatic {
+        let emit_app = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                if let Some(main) = emit_app.get_webview_window("main") {
+                    let _ = main.emit("xhs-login-closed", ());
+                }
+            }
+        });
+    }
+    Ok(window)
 }
 
 struct DiscoverWindow(Option<WebviewWindow>);
@@ -174,8 +217,23 @@ pub async fn xiaohongshu_page(
         }
         return Ok(json!({"status":"unknown"}));
     }
+    if action == "status" {
+        return read_cached_status(&app);
+    }
     let state = app.state::<Xiaohongshu>();
     let _guard = state.0.try_lock().map_err(|_| "正在查阅小红书，请稍后重试")?;
+
+    if action == "check" {
+        let blocked = Arc::new(AtomicU8::new(0));
+        if let Some(existing) = app.get_webview_window(LABEL) {
+            return check_session_on(&app, existing, false, blocked).await;
+        }
+        if !profile_dir(&app)?.is_dir() {
+            return read_cached_status(&app);
+        }
+        let temp = open_window(&app, true, Url::parse(HOME).unwrap(), blocked.clone())?;
+        return check_session_on(&app, temp, true, blocked).await;
+    }
 
     let automatic = matches!(action.as_str(), "discover" | "read");
     let keyword_clean = keyword.unwrap_or_default().trim().to_string();
@@ -191,7 +249,6 @@ pub async fn xiaohongshu_page(
         "read" | "view" => note_url(&keyword_clean)?,
         "open" => Url::parse(HOME).unwrap(),
         "search" | "discover" => search_url(&keyword_clean)?,
-        "check" => Url::parse(HOME).unwrap(),
         _ => return Err("未知操作".into()),
     };
 
@@ -202,9 +259,6 @@ pub async fn xiaohongshu_page(
     let window = match action.as_str() {
         "discover" | "read" if existing.is_some() => existing.unwrap(),
         "open" | "search" | "discover" | "read" | "view" => open_window(&app, automatic, initial_url.clone(), blocked.clone())?,
-        "check" => app
-            .get_webview_window(LABEL)
-            .ok_or_else(|| "请先打开小红书窗口".to_string())?,
         _ => return Err("未知操作".into()),
     };
 
@@ -263,6 +317,44 @@ pub async fn xiaohongshu_page(
         }
     }
     Ok(last)
+}
+
+async fn check_session_on(app: &AppHandle, window: WebviewWindow, destroy_after: bool, blocked: Arc<AtomicU8>) -> Result<Value, String> {
+    let _cleanup = DiscoverWindow(destroy_after.then(|| window.clone()));
+    let started = Instant::now();
+    let mut status = "unknown".to_string();
+    let mut stable = 0u8;
+    let args = json!({ "phase": "check", "limit": 1, "keyword": "" });
+    let script = format!("({})({})", include_str!("browser/xiaohongshu.js"), args);
+    while started.elapsed() < Duration::from_secs(14) {
+        sleep(Duration::from_millis(600)).await;
+        match blocked.load(Ordering::Relaxed) {
+            2 => return save_cached_status(app, "takeover"),
+            1 => return save_cached_status(app, "blocked"),
+            _ => (),
+        }
+        if let Ok(url) = window.url() {
+            if verification_url(&url) || matches!(url.host_str(), Some("captcha.xiaohongshu.com" | "passport.xiaohongshu.com")) {
+                return save_cached_status(app, "takeover");
+            }
+        }
+        let Ok(value) = crate::research::evaluate(&window, &script).await else { continue; };
+        let Some(current) = value["status"].as_str() else { continue; };
+        if matches!(current, "takeover" | "blocked") {
+            return save_cached_status(app, current);
+        }
+        if matches!(current, "signed_in" | "signed_out" | "unknown") {
+            if current == status { stable = stable.saturating_add(1); } else { stable = 0; }
+            status = current.to_string();
+            let ready = value["ready"] == "complete";
+            // Xiaohongshu SPA renders a login button briefly before /user/me settles.
+            let min_wait = if status == "signed_out" { 5 } else { 2 };
+            if status != "unknown" && stable >= 1 && ready && started.elapsed() >= Duration::from_secs(min_wait) {
+                break;
+            }
+        }
+    }
+    save_cached_status(app, &status)
 }
 
 #[cfg(test)]

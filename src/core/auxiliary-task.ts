@@ -214,7 +214,7 @@ export async function executeAuxiliaryTask({ runtime, settings, signal, readTrip
       if (!applicable(current)) throw new Error('出行城市或日期已变更，请从当前行程补查天气。');
       const next = await collectTripWeather(current, session, signal, async () => {}, value => progress?.(value));
       const sources = next.sources.slice(current.sources.length);
-      task.message = sources.length ? `已补充 ${sources.length} 个城市的短期预报。` : '没有取得新的适用预报。已有资料可继续查看。';
+      task.message = sources.length ? `已补充 ${new Set(sources.map(s=>s.weatherForecast?.adcode)).size} 个城市的出行预报。` : '没有取得新的适用预报。已有资料可继续查看。';
       session.finish();
       await session.flush();
       await commit(finalOperation, observed, { kind: 'weather' }, latest => {

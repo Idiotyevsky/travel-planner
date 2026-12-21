@@ -60,12 +60,19 @@ struct Settings {
     search_provider: String,
     #[serde(default)]
     api_policy: ApiPolicy,
+    #[serde(default)]
+    editorial_style: EditorialStyle,
+    #[serde(default)]
+    editorial_style_note: Option<String>,
 }
 fn default_provider() -> String { "deepseek".into() }
 fn default_search_provider() -> String { "auto".into() }
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "lowercase")]
 enum ApiPolicy { Economy, #[default] Balanced, Thorough }
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "lowercase")]
+enum EditorialStyle { #[default] Literary, Modern, Warm, Practical, Poetic }
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -80,6 +87,8 @@ impl Default for Settings {
             search_enabled: true,
             search_provider: "auto".into(),
             api_policy: ApiPolicy::Balanced,
+            editorial_style: EditorialStyle::Literary,
+            editorial_style_note: None,
         }
     }
 }
@@ -169,7 +178,21 @@ fn settings_response(settings: Settings) -> Result<Value, String> {
         let acc = provider_secret_account(prov, false);
         if get_secret(&acc)?.is_some() { saved_provider_keys.push((*prov).into()); }
     }
-    let has_fast_key = get_secret(&fast_account)?.is_some() || get_secret(&provider_secret_account(fast_prov, false))?.is_some();
+    let has_primary_key = if KNOWN_PROVIDERS.contains(&primary_prov) {
+        saved_provider_keys.iter().any(|p| p == primary_prov)
+    } else {
+        get_secret(&primary_account)?.is_some()
+    };
+    let has_fast_base = if KNOWN_PROVIDERS.contains(&fast_prov) {
+        saved_provider_keys.iter().any(|p| p == fast_prov)
+    } else {
+        get_secret(&provider_secret_account(fast_prov, false))?.is_some()
+    };
+    let has_fast_key = if fast_separate {
+        get_secret(&fast_account)?.is_some() || has_fast_base
+    } else {
+        has_fast_base
+    };
     Ok(json!({
         "model": settings.model,
         "provider": primary_prov,
@@ -182,7 +205,9 @@ fn settings_response(settings: Settings) -> Result<Value, String> {
         "searchEnabled": settings.search_enabled,
         "searchProvider": if settings.search_provider.is_empty() { "auto" } else { settings.search_provider.as_str() },
         "apiPolicy": settings.api_policy,
-        "hasKey": get_secret(&primary_account)?.is_some(),
+        "editorialStyle": settings.editorial_style,
+        "editorialStyleNote": settings.editorial_style_note,
+        "hasKey": has_primary_key,
         "savedProviderKeys": saved_provider_keys,
         "hasFastKey": has_fast_key,
         "hasBochaKey": get_secret("search_bocha")?.is_some(),
@@ -192,10 +217,15 @@ fn settings_response(settings: Settings) -> Result<Value, String> {
         "hasAmapJsSecurity": get_secret("amap_js_security")?.is_some()
     }))
 }
+fn get_settings_sync(app: &tauri::AppHandle, state: &AppState) -> Result<Value, String> {
+    if let Some(settings) = background_qa::settings(app) { return Ok(settings); }
+    settings_response(read_settings(state)?)
+}
 #[tauri::command]
-fn get_settings(app: tauri::AppHandle, state: State<AppState>) -> Result<Value, String> {
-    if let Some(settings) = background_qa::settings(&app) { return Ok(settings); }
-    settings_response(read_settings(&state)?)
+async fn get_settings(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || get_settings_sync(&app, &app.state::<AppState>()))
+        .await
+        .map_err(|_| "读取设置失败".to_string())?
 }
 
 #[tauri::command]
@@ -228,6 +258,9 @@ fn save_settings(
         let cleaned = normalize_base_url(Some(raw.as_str()), "");
         if cleaned.is_empty() { settings.fast_base_url = None; } else { *raw = cleaned; }
     }
+    settings.editorial_style_note = settings.editorial_style_note
+        .map(|s| s.trim().chars().take(100).collect::<String>())
+        .filter(|s| !s.is_empty());
     let primary_account = provider_secret_account(&settings.provider, false);
     save_secret(&primary_account, &api_key, clear_key)?;
     let fast_prov = settings.fast_provider.as_deref().unwrap_or(&settings.provider);
@@ -245,26 +278,45 @@ fn save_settings(
 
 // Only the application renderer requests these credentials. They are never returned by the tool bridge.
 #[tauri::command]
-fn get_map_config(app: tauri::AppHandle) -> Result<Value, String> {
-    if background_qa::settings(&app).is_some() { return Ok(json!({"key":null,"securityJsCode":null})); }
-    Ok(json!({"key": get_secret("amap_js")?, "securityJsCode": get_secret("amap_js_security")?}))
+async fn get_map_config(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if background_qa::settings(&app).is_some() { return Ok(json!({"key":null,"securityJsCode":null})); }
+        Ok(json!({"key": get_secret("amap_js")?, "securityJsCode": get_secret("amap_js_security")?}))
+    })
+    .await
+    .map_err(|_| "地图配置读取失败".to_string())?
 }
 
 #[tauri::command]
-fn load_trips(state: State<AppState>) -> Result<Vec<Value>, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    trip_recovery::readable_trips(&database)
+async fn load_trips(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        trip_recovery::readable_trips(&database)
+    })
+    .await
+    .map_err(|_| "本机行程读取失败".to_string())?
 }
 #[tauri::command]
-fn load_trip(state: State<AppState>, id: String) -> Result<Option<Value>, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    trip_recovery::load_trip(&database, &id)
+async fn load_trip(app: tauri::AppHandle, id: String) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        trip_recovery::load_trip(&database, &id)
+    })
+    .await
+    .map_err(|_| "本机行程读取失败".to_string())?
 }
 
 #[tauri::command]
-fn load_trip_catalog(state: State<AppState>) -> Result<trip_recovery::Catalog, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    trip_recovery::catalog(&database)
+async fn load_trip_catalog(app: tauri::AppHandle) -> Result<trip_recovery::Catalog, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        trip_recovery::catalog(&database)
+    })
+    .await
+    .map_err(|_| "本机行程目录读取失败".to_string())?
 }
 
 #[tauri::command]
@@ -354,15 +406,25 @@ fn confirm_trip_project(app: tauri::AppHandle, window: WebviewWindow, state: Sta
 }
 
 #[tauri::command]
-fn load_trip_project(state: State<AppState>, id: String) -> Result<Option<trip_projects::Project>, Value> {
-    let database = state.database.lock().map_err(|_| project_store_error())?;
-    trip_projects::load(&database, &id).map_err(|error| json!(error))
+async fn load_trip_project(app: tauri::AppHandle, id: String) -> Result<Option<trip_projects::Project>, Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| project_store_error())?;
+        trip_projects::load(&database, &id).map_err(|error| json!(error))
+    })
+    .await
+    .map_err(|_| project_store_error())?
 }
 
 #[tauri::command]
-fn list_trip_projects(state: State<AppState>) -> Result<Vec<trip_projects::Project>, Value> {
-    let database = state.database.lock().map_err(|_| project_store_error())?;
-    trip_projects::list(&database).map_err(|error| json!(error))
+async fn list_trip_projects(app: tauri::AppHandle) -> Result<Vec<trip_projects::Project>, Value> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| project_store_error())?;
+        trip_projects::list(&database).map_err(|error| json!(error))
+    })
+    .await
+    .map_err(|_| project_store_error())?
 }
 
 #[tauri::command]
@@ -429,12 +491,17 @@ fn save_api_run(state: State<AppState>, run: Value) -> Result<(), String> {
     let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
     runtime_store::save_usage(&database, &run)
 }
-#[tauri::command]
-fn load_api_runs(state: State<AppState>) -> Result<Vec<Value>, String> {
+fn load_api_runs_sync(state: &AppState) -> Result<Vec<Value>, String> {
     let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
     let mut statement = database.prepare("SELECT data FROM api_runs ORDER BY updated_at DESC LIMIT 200").map_err(|_| "用量记录读取失败")?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(|_| "用量记录读取失败")?;
     rows.map(|row| serde_json::from_str(&row.map_err(|_| "用量记录读取失败")?).map_err(|_| "用量记录格式异常".into())).collect()
+}
+#[tauri::command]
+async fn load_api_runs(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || load_api_runs_sync(&app.state::<AppState>()))
+        .await
+        .map_err(|_| "用量记录读取失败".to_string())?
 }
 #[tauri::command]
 fn save_planning_run(window: WebviewWindow, state: State<AppState>, run: Value, expected_revision: Option<i64>, lease: Option<desktop_planning::Lease>) -> Result<(), String> {
@@ -442,27 +509,47 @@ fn save_planning_run(window: WebviewWindow, state: State<AppState>, run: Value, 
     desktop_planning::save_checkpoint(&state, &run, expected_revision, lease.as_ref())
 }
 #[tauri::command]
-fn load_planning_runs(state: State<AppState>) -> Result<Vec<Value>, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    runtime_store::load(&database)
+async fn load_planning_runs(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        runtime_store::load(&database)
+    })
+    .await
+    .map_err(|_| "任务记录读取失败".to_string())?
 }
 
 #[tauri::command]
-fn load_planning_run_summaries(state: State<AppState>) -> Result<Vec<Value>, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    runtime_store::load_summaries(&database)
+async fn load_planning_run_summaries(app: tauri::AppHandle) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        runtime_store::load_summaries(&database)
+    })
+    .await
+    .map_err(|_| "任务摘要读取失败".to_string())?
 }
 
 #[tauri::command]
-fn load_planning_run(state: State<AppState>, id: String) -> Result<Option<Value>, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    runtime_store::load_one(&database, &id)
+async fn load_planning_run(app: tauri::AppHandle, id: String) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        runtime_store::load_one(&database, &id)
+    })
+    .await
+    .map_err(|_| "任务详情读取失败".to_string())?
 }
 
 #[tauri::command]
-fn list_planning_events(state: State<AppState>, after_seq: Option<i64>, limit: Option<i64>) -> Result<planning_events::EventPage, String> {
-    let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
-    planning_events::read(&database, after_seq, limit)
+async fn list_planning_events(app: tauri::AppHandle, after_seq: Option<i64>, limit: Option<i64>) -> Result<planning_events::EventPage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        planning_events::read(&database, after_seq, limit)
+    })
+    .await
+    .map_err(|_| "规划事件读取失败".to_string())?
 }
 
 #[tauri::command]
@@ -473,7 +560,7 @@ fn load_planning_provider_receipts(window: WebviewWindow, state: State<AppState>
 }
 
 #[tauri::command]
-async fn api_request(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, AppState>, operation: String, payload: Value, lease: Option<desktop_planning::Lease>, permit: Option<provider_dispatch::Permit>) -> Result<Value, String> {
+async fn api_request(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, AppState>, operation: String, payload: Value, lease: Option<desktop_planning::Lease>, permit: Option<provider_dispatch::Permit>, chat_events: Option<tauri::ipc::JavaScriptChannelId>) -> Result<Value, String> {
     desktop_planning::check_caller(&window, lease.as_ref())?;
     if let Some(lease) = &lease {
         let permit = permit.as_ref().ok_or_else(|| provider_dispatch::rejected("后台请求缺少已保存的调用意图。", "invalid_input"))?;
@@ -483,9 +570,10 @@ async fn api_request(app: tauri::AppHandle, window: WebviewWindow, state: State<
     } else if permit.is_some() {
         return Err(provider_dispatch::rejected("调用许可缺少对应的后台任务。", "invalid_input"));
     }
+    let chat_events = chat_events.map(|id| id.channel_on(AsRef::<tauri::Webview>::as_ref(&window).clone()));
     let call = async {
         if let Some(response) = background_qa::request(&app, &operation).await { return response; }
-        perform_request(app.clone(), &state, operation, payload, lease.as_ref()).await
+        perform_request(app.clone(), &state, operation, payload, lease.as_ref(), chat_events).await
     };
     if lease.is_none() { return call.await; }
     let mut watchdog = tokio::time::interval(Duration::from_millis(350));
@@ -516,7 +604,7 @@ fn check_dispatch(state: &AppState, lease: Option<&desktop_planning::Lease>) -> 
     Ok(())
 }
 
-async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: String, payload: Value, lease: Option<&desktop_planning::Lease>) -> Result<Value, String> {
+async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: String, payload: Value, lease: Option<&desktop_planning::Lease>, chat_events: Option<tauri::ipc::Channel<Value>>) -> Result<Value, String> {
     if operation == "read_page" { return research::read_for_run(&app, lease.map(|l| l.run_id.as_str()), payload["url"].as_str().ok_or("请提供网页地址")?, payload.get("hotelQuery")).await; }
     if operation == "load_image" { return media::load_image(state, &payload).await; }
     if operation == "map_tile" { return media::map_tile(&app, &state.client, &payload).await; }
@@ -545,7 +633,15 @@ async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: Str
         pacer.last = Some(std::time::Instant::now());
     }
     check_dispatch(state, lease)?;
-    let request = if operation == "chat" || operation == "models" {
+    let request = if operation == "open_meteo" {
+        let lat = payload["latitude"].as_f64().filter(|v| (-90.0..=90.0).contains(v)).ok_or("天气纬度无效")?;
+        let lon = payload["longitude"].as_f64().filter(|v| (-180.0..=180.0).contains(v)).ok_or("天气经度无效")?;
+        state.client.get("https://api.open-meteo.com/v1/forecast")
+            .query(&[("latitude", lat), ("longitude", lon)])
+            .query(&[("timezone", "Asia/Shanghai"), ("forecast_days", "16"),
+                ("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max")])
+            .timeout(Duration::from_secs(10))
+    } else if operation == "chat" || operation == "models" {
         let settings = read_settings(state)?;
         let use_fast = payload.get("__slot").and_then(|v| v.as_str()) == Some("fast") && settings.fast_enabled;
         let override_provider = if operation == "models" {
@@ -671,6 +767,32 @@ async fn perform_request(app: tauri::AppHandle, state: &AppState, operation: Str
         if let Some(receipt) = provider_rate_limit::receipt(&failure, observed_at) { failure["retryAtMs"] = receipt["retryAtMs"].clone(); }
         return Err(failure.to_string());
     }
+    if operation == "chat" && lease.is_none() && response.headers().get("content-type")
+        .and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream")) {
+        if let Some(channel) = chat_events {
+            let mut body = response;
+            let mut pending = Vec::<u8>::new();
+            let mut size = 0usize;
+            while let Some(chunk) = body.chunk().await.map_err(|_| "回复中断")? {
+                size += chunk.len();
+                if size > 8 * 1024 * 1024 { return Err("回复数据过大".into()); }
+                pending.extend_from_slice(&chunk);
+                let mut start = 0;
+                for (i, byte) in pending.iter().enumerate() {
+                    if *byte != b'\n' { continue; }
+                    let line = std::str::from_utf8(&pending[start..i]).map_err(|_| "回复编码异常")?;
+                    start = i+1;
+                    let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue; };
+                    if data == "[DONE]" { return Ok(json!({"streamed":true})); }
+                    if data.is_empty() { continue; }
+                    let event: Value = serde_json::from_str(data).map_err(|_| "回复格式异常")?;
+                    channel.send(event).map_err(|_| "对话已关闭")?;
+                }
+                pending.drain(..start);
+            }
+            return Ok(json!({"streamed":true}));
+        }
+    }
     let mut data: Value = response.json().await.map_err(|_| "数据服务返回了无法识别的内容")?;
     if operation.starts_with("amap_") && data["status"] != "1" {
         let code = data["infocode"].as_str().unwrap_or("");
@@ -705,7 +827,7 @@ fn amap_error(code: &str) -> String {
 #[tauri::command]
 fn export_file(path: String, content: String) -> Result<(), String> {
     let extension = std::path::Path::new(&path).extension().and_then(|extension| extension.to_str()).unwrap_or("");
-    if !["md", "json"].contains(&extension) { return Err("请选择 .md 或 .json 文件".into()); }
+    if !["md", "json", "html"].contains(&extension.to_ascii_lowercase().as_str()) { return Err("请选择 .md、.html 或 .json 文件".into()); }
     fs::write(path, content).map_err(|_| "导出失败，请检查文件夹权限".into())
 }
 
@@ -749,15 +871,15 @@ pub fn run() {
                     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
                         let input = match serde_json::from_str::<Value>(&line) { Ok(input) => input, Err(_) => continue };
                         let result = match input["command"].as_str().unwrap_or("") {
-                            "get_settings" => get_settings(handle.clone(), handle.state::<AppState>()),
-                            "load_api_runs" => load_api_runs(handle.state::<AppState>()).map(|runs| json!(runs)),
+                            "get_settings" => get_settings_sync(&handle, &handle.state::<AppState>()),
+                            "load_api_runs" => load_api_runs_sync(&handle.state::<AppState>()).map(|runs| json!(runs)),
                             #[cfg(debug_assertions)]
                             "probe_xhs_read" => tauri::async_runtime::block_on(xiaohongshu::xiaohongshu_page(handle.clone(), "read".into(), input["keyword"].as_str().map(str::to_owned), Some(5), None)),
                             "probe_xhs" => tauri::async_runtime::block_on(xiaohongshu::xiaohongshu_page(handle.clone(), "discover".into(), input["keyword"].as_str().map(str::to_owned), Some(8), None)),
                             "probe_dianping" => tauri::async_runtime::block_on(dianping::dianping_page(handle.clone(), "plan".into(), input["city"].as_str().map(str::to_owned), input["name"].as_str().map(str::to_owned), input["runId"].as_str().map(str::to_owned))),
                             "probe_map" => tauri::async_runtime::block_on(map_probe::check(handle.clone(), input["payload"].clone())),
                             "get_ctrip_session" => tauri::async_runtime::block_on(ctrip::get_ctrip_session(handle.clone(), input["check"].as_bool().unwrap_or(false))),
-                            "api_request" => tauri::async_runtime::block_on(perform_request(handle.clone(), &handle.state::<AppState>(), input["operation"].as_str().unwrap_or("").into(), input["payload"].clone(), None)),
+                            "api_request" => tauri::async_runtime::block_on(perform_request(handle.clone(), &handle.state::<AppState>(), input["operation"].as_str().unwrap_or("").into(), input["payload"].clone(), None, None)),
                             _ => Err("验证桥接仅支持只读查询".into()),
                         };
                         let response = match result { Ok(data) => json!({"id": input["id"], "data": data}), Err(error) => json!({"id": input["id"], "error": error}) };
@@ -769,7 +891,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_map_config, load_trips, load_trip, load_trip_catalog, load_raw_trip_record, reveal_trip_upgrade_backup, list_trip_versions, load_trip_version, load_cached_reference_image, create_trip_project, save_trip_project_draft, confirm_trip_project, load_trip_project, list_trip_projects, load_trip_spec_version, list_trip_spec_versions, delete_trip_project, save_trip, apply_trip_object_change, commit_scoped_trip_change, delete_trip, save_api_run, load_api_runs, save_planning_run, load_planning_runs, load_planning_run_summaries, load_planning_run, load_planning_provider_receipts, has_planning_commit_receipt, list_planning_events, api_request, export_file, dianping::dianping_page, xiaohongshu::xiaohongshu_page, ctrip::open_ctrip_login, ctrip::open_ctrip_hotel, ctrip::get_ctrip_session, research_dock::research_dock, assistant_browser::assistant_browser_open, assistant_browser::assistant_browser_snapshot, assistant_browser::assistant_browser_click, assistant_browser::assistant_browser_type, assistant_browser::assistant_browser_scroll, assistant_browser::assistant_browser_screenshot, assistant_browser::assistant_browser_set_mode, desktop_planning::enqueue_planning_job, desktop_planning::claim_planning_job, desktop_planning::renew_planning_job, desktop_planning::finish_planning_job, desktop_planning::stop_planning_job, desktop_planning::list_planning_jobs, desktop_planning::publish_planning_progress, desktop_planning::report_worker_error])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_map_config, load_trips, load_trip, load_trip_catalog, load_raw_trip_record, reveal_trip_upgrade_backup, list_trip_versions, load_trip_version, load_cached_reference_image, create_trip_project, save_trip_project_draft, confirm_trip_project, load_trip_project, list_trip_projects, load_trip_spec_version, list_trip_spec_versions, delete_trip_project, save_trip, apply_trip_object_change, commit_scoped_trip_change, delete_trip, save_api_run, load_api_runs, save_planning_run, load_planning_runs, load_planning_run_summaries, load_planning_run, load_planning_provider_receipts, has_planning_commit_receipt, list_planning_events, api_request, export_file, dianping::dianping_page, xiaohongshu::xiaohongshu_page, ctrip::open_ctrip_login, ctrip::open_ctrip_hotel, ctrip::get_ctrip_session, research_dock::research_dock, assistant_browser::assistant_browser_open, assistant_browser::assistant_browser_snapshot, assistant_browser::assistant_browser_click, assistant_browser::assistant_browser_type, assistant_browser::assistant_browser_scroll, assistant_browser::assistant_browser_screenshot, assistant_browser::assistant_browser_set_mode, desktop_planning::enqueue_planning_job, desktop_planning::claim_planning_job, desktop_planning::renew_planning_job, desktop_planning::finish_planning_job, desktop_planning::stop_planning_job, desktop_planning::delete_planning_job, desktop_planning::list_planning_jobs, desktop_planning::publish_planning_progress, desktop_planning::report_worker_error])
         .build(tauri::generate_context!())
         .expect("无法启动拾途旅行助手")
         .run(|_, event| {

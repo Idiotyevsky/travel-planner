@@ -120,9 +120,9 @@ function AdvisorProse({ text }: { text: string }) {
 function summarizeToolTrace(trace?: string[]): string | null {
   if (!trace?.length) return null;
   if (trace.includes('inspect_trip_details') && trace.includes('apply_scoped_itinerary_edit')) {
-    return '已核对行程细节并完成局部改写';
+    return '已结合行程完成局部改写';
   }
-  if (trace.includes('inspect_trip_details')) return '已结合行程细节核对';
+  if (trace.includes('inspect_trip_details')) return '已查阅行程细节';
   if (trace.includes('apply_scoped_itinerary_edit')) return '已局部调整日程';
   return null;
 }

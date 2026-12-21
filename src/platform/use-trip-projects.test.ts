@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { TripProject } from '../core/trip-project';
 import { emptyDraft, type TripDraft } from '../core/types';
+import { placeExcerpt } from '../core/note-strategy';
+import { sanitizeWellFormedValue } from './bridge';
 import { TripProjectEditor } from './use-trip-projects';
 
 const clock = '2026-12-01T05:00:00.000Z';
@@ -162,4 +164,50 @@ it('retains a project created during an earlier directory read', async () => {
   release.release();
   await reading;
   expect(new Set(state.snapshot().projects.map(project => project.id))).toEqual(new Set([one!.id, two!.id]));
+});
+
+it('keeps complete emoji in place quotes and drops only bisected boundaries', () => {
+  const middle = '前'.repeat(21) + '四川博物院🎒' + '后'.repeat(37);
+  expect(placeExcerpt('🌸' + middle + '🚆', '四川博物院')).toBe(middle);
+});
+
+const clippedDraft = (): TripDraft => ({
+  ...draft('成都'),
+  travelResearch: [{ city:'成都', place:'武侯祠', topic:'route', kind:'正文', stance:'提醒',
+    excerpt:'\uDE00建议早点去🎒', url:'https://www.xiaohongshu.com/explore/0123456789abcdef' }],
+});
+
+it('confirms the same IPC-normalized draft after clipping a note and trimming an event', async () => {
+  const { editor, host } = fixture(), state = editor();
+  await state.newProject(draft('成都'));
+  const save = host.save.getMockImplementation()!;
+  host.save.mockImplementationOnce((id, rev, input) => save(id, rev, sanitizeWellFormedValue(input)));
+  state.setDraft({ ...clippedDraft(), fixedCommitments: [{ kind:'event', id:'ev', date:'2026-12-03',
+    title:' 讲座 ', city:'成都 ', location:' 展厅', startTime:'10:00', endTime:'11:00' }] });
+  const receipt = await state.confirm();
+  expect(receipt.draft.fixedCommitments?.[0]).toMatchObject({ title:'讲座', city:'成都', location:'展厅' });
+  expect(receipt.draft.travelResearch?.[0].excerpt).toBe('\uFFFD建议早点去🎒');
+  expect(state.snapshot().saveStatus).toBe('saved');
+  expect(host.save).toHaveBeenCalledTimes(1);
+});
+
+it('reconciles a pending old journal with a normalized receipt after restart', async () => {
+  const { editor, host } = fixture(), state = editor();
+  const first = await state.newProject(draft('成都'));
+  state.setDraft(clippedDraft());
+  await host.save(first!.id, first!.revision, sanitizeWellFormedValue(clippedDraft()));
+  const reopened = editor();
+  await reopened.initialize();
+  expect(reopened.snapshot().saveStatus).toBe('saved');
+  expect(reopened.snapshot().draft.travelResearch?.[0].excerpt).toBe('\uFFFD建议早点去🎒');
+  expect(host.save).toHaveBeenCalledTimes(1);
+});
+
+it('retries an unchanged baseline once after a different window only confirmed it', async () => {
+  const { editor, host } = fixture(), state = editor();
+  const first = await state.newProject(draft('成都'));
+  await host.confirm(first!.id, first!.revision);
+  state.setDraft(draft('重庆'));
+  expect(await state.flush()).toMatchObject({ revision:3, draft:{destination:'重庆'} });
+  expect(host.save.mock.calls.map(call => call[1])).toEqual([1,2]);
 });

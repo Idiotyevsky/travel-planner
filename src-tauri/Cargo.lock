@@ -3433,7 +3433,7 @@ dependencies = [
 
 [[package]]
 name = "shitu"
-version = "0.3.62"
+version = "0.3.70"
 dependencies = [
  "base64 0.22.1",
  "chrono",

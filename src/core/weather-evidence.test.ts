@@ -3,7 +3,7 @@ import { demoTrip } from './demo';
 import { tripMarkdown } from './export';
 import { parseSavedTrip } from './storage';
 import { collectTripWeather } from './weather-task';
-import { observedWeather, tripWeatherRows, weatherCityCode, weatherPreparation, weatherProviderUrl } from './weather-evidence';
+import { observedMeteo, weatherRowText, observedWeather, tripWeatherRows, weatherCityCode, weatherPreparation, weatherProviderUrl } from './weather-evidence';
 import { applyScopedTripDocument, prepareScopedTripChange, type ScopedTripChange } from './scoped-trip-change';
 import type { SavedTrip } from './types';
 
@@ -44,7 +44,7 @@ it('uses a typed source only for the matching place and date, including after of
     expect(rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ date: '2027-04-01', city: '杭州', sourceId: 'weather-hz', status: 'forecast' }),
       { date: '2027-04-02', city: '苏州', status: 'missing' },
-      { date: '2027-04-06', city: '杭州', status: 'far' },
+      { date: '2027-04-06', city: '杭州', status: 'missing' },
     ]));
     expect(weatherPreparation(rows)).toEqual(expect.arrayContaining([expect.stringContaining('雨具'), expect.stringContaining('外层')]));
     const text = tripMarkdown(reopened);
@@ -79,4 +79,66 @@ it('collection persists successful city evidence, respects the shared allowance 
   const invalid: ScopedTripChange = { ...command, edits: [{ path: ['plan', 'tips'], value: ['越界'] }] };
   expect(() => applyScopedTripDocument(stored, invalid)).toThrow(/超出/);
   expect(() => applyScopedTripDocument(stored, command)).toThrow(/超出/);
+});
+
+
+const point={latitude:30.27,longitude:120.15};
+const located={status:'1',geocodes:[{...geocodes('杭州市','330100').geocodes[0],location:'120.15,30.27'}]};
+const extended={
+  ...point,utc_offset_seconds:28800,daily_units:{temperature_2m_max:'°C',temperature_2m_min:'°C'},
+  daily:{
+    time:Array.from({length:16},(_,i)=>`2027-04-${String(i+1).padStart(2,'0')}`),
+    temperature_2m_min:Array(16).fill(7.9),temperature_2m_max:Array(16).fill(20.8),
+    weather_code:Array(16).fill(2),precipitation_probability_max:Array(16).fill(57),
+  },
+};
+const fakeSession=(fail='')=>({
+  observationTime:()=>time,availableServices:()=>10,
+  request:vi.fn(async(op:string)=>{
+    if(op===fail)throw Error('offline');
+    return op==='amap_geocode'?located:op==='amap_weather'?response():extended;
+  }),
+});
+const collect=(trip:SavedTrip,session:ReturnType<typeof fakeSession>)=>collectTripWeather(trip,session,new AbortController().signal,async()=>{},()=>{},Date.parse(time));
+
+it('merges dates across providers and keeps source identity through scoped persistence and reopen',async()=>{
+  const trip=sample();
+  trip.sources=[];
+  const result=await collect(trip,fakeSession());
+  expect(result.sources).toHaveLength(2);
+  const change=prepareScopedTripChange(trip,result,{kind:'weather'},'weather-multi');
+  const stored=applyScopedTripDocument(trip as unknown as Record<string, unknown>,change);
+  const rows=tripWeatherRows(parseSavedTrip(JSON.parse(JSON.stringify(stored))), Date.parse(time));
+  expect(weatherRowText(rows[0])).toContain('白天 小雨');
+  expect(weatherRowText(rows[5])).toContain('多云 8～21℃ · 最高降水概率 57%');
+  expect(rows[1].status).toBe('missing');
+});
+
+it('covers day 16 as trend, day 17 gives a concrete lookup date and skips unnecessary queries',async()=>{
+  const trip=sample();
+  trip.sources=[];
+  Object.assign(trip.draft,{startDate:'2027-04-16',endDate:'2027-04-17'});
+  trip.plan.days.slice(0,2).forEach((day,i)=>Object.assign(day,{city:'杭州',date:'2027-04-'+(16+i)}));
+  const session=fakeSession();
+  const rows=tripWeatherRows(await collect(trip,session),Date.parse(time));
+  expect(session.request.mock.calls.map(([op])=>op)).toEqual(['amap_geocode','open_meteo']);
+  expect(weatherRowText(rows[0])).toContain('趋势参考');
+  expect(weatherRowText(rows[1])).toContain('2027-04-02');
+});
+
+it('keeps the usable provider if either forecast endpoint fails',async()=>{
+  for(const failed of ['amap_weather','open_meteo']){
+    const trip=sample();trip.sources=[];
+    const rows=tripWeatherRows(await collect(trip,fakeSession(failed)),Date.parse(time));
+    expect(rows[0].status).toBe('forecast');
+    expect(rows[5].status).toBe(failed==='amap_weather'?'forecast':'missing');
+  }
+});
+
+it('does not coerce absent temperatures to zero, invent a date, or accept a distant grid cell',()=>{
+  const data=structuredClone(extended);
+  data.daily.temperature_2m_max[1]=null;
+  data.daily.time[15]='2027-04-17';
+  expect(observedMeteo(data,'杭州','330100',point,time)?.days).toHaveLength(14);
+  expect(observedMeteo(data,'杭州','330100',{...point,latitude:40},time)).toBeUndefined();
 });

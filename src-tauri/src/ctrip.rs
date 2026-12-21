@@ -157,6 +157,26 @@ async fn open_session_window(app: AppHandle, target: Option<Url>) -> Result<(), 
     Ok(())
 }
 
+/// Boolean-only check against WebView2's native cookie store (includes HttpOnly `cticket`).
+/// Never logs, stores, or returns cookie values.
+async fn has_ctrip_auth_cookie(window: &tauri::WebviewWindow) -> bool {
+    let w = window.clone();
+    tokio::task::spawn_blocking(move || {
+        let Ok(url) = Url::parse(HOME) else { return false; };
+        let Ok(cookies) = w.cookies_for_url(url) else { return false; };
+        cookies.iter().any(|c| match c.name() {
+            "cticket" => c.value().trim().len() >= 12,
+            "login_uid" => c.value().trim().len() >= 4,
+            "AHeadUserInfo" => c.value().split('&').any(|part| {
+                part.strip_prefix("UserName=").is_some_and(|v| !v.trim().is_empty())
+            }),
+            _ => false,
+        })
+    })
+    .await
+    .unwrap_or(false)
+}
+
 #[tauri::command]
 pub async fn get_ctrip_session(app: AppHandle, check: bool) -> Result<Value, String> {
     if crate::background_qa::settings(&app).is_some() { return Ok(cached_status(None, false, "0")); }
@@ -184,6 +204,12 @@ pub async fn get_ctrip_session(app: AppHandle, check: bool) -> Result<Value, Str
                 // wait for Ctrip's account widget to finish its own session check.
                 let minimum_wait = if status == "signed_out" { 8 } else { 2 };
                 if status != "unknown" && stable >= 1 && value["ready"] == "complete" && started.elapsed() >= Duration::from_secs(minimum_wait) { break; }
+                if status == "unknown" && stable >= 2 && value["ready"] == "complete" && started.elapsed() >= Duration::from_secs(3)
+                    && has_ctrip_auth_cookie(&window).await
+                {
+                    status = "signed_in".to_string();
+                    break;
+                }
             }
         }
     }

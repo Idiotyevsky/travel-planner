@@ -10,7 +10,9 @@ export type XhsNoteItem = {
 };
 
 export type XhsPageResult = {
-  status: 'read' | 'timeout' | 'blocked' | 'opened' | 'signed_in' | 'signed_out' | 'unknown' | 'loading' | 'takeover' | 'empty' | 'discovered';
+  status: 'not_connected' | 'unchecked' | 'read' | 'timeout' | 'blocked' | 'opened' | 'signed_in' | 'signed_out' | 'unknown' | 'loading' | 'takeover' | 'empty' | 'discovered';
+  checkedAt?: string | null;
+  stale?: boolean;
   handoff?:string;
   body?:string;
   comments?:string[];
@@ -39,7 +41,7 @@ export function setAutoXiaohongshu(enabled: boolean): void {
 }
 
 export async function queryXiaohongshuPage(
-  action: 'view' | 'open' | 'check' | 'search' | 'discover' | 'read' | 'reveal' | 'dismiss',
+  action: 'status' | 'view' | 'open' | 'check' | 'search' | 'discover' | 'read' | 'reveal' | 'dismiss',
   keyword?: string,
   limit = 10,
   signal?: AbortSignal,

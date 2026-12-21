@@ -1,4 +1,6 @@
 import { ResearchSession } from './research';
+import {activitySchema,balanceRoute,budgetBrief,routeLine} from './route-load';
+import {travelWindows} from './discovery-capacity';
 import { previewTransport } from './fare-research';
 import {withoutRoutePreview} from './route-notes';
 import { requiredPlaces } from './plan-consistency';
@@ -8,7 +10,7 @@ import { Type } from 'typebox';
 import { z } from 'zod';
 import { runPiToolLoop } from './agent-harness';
 import { canUseLlm } from './providers';
-import { editorialVoicePrompt } from './editorial-voice';
+import { buildEditorialVoicePrompt } from './editorial-voice';
 import { cleanTravelProse } from './editorial-polish';
 import { totalBudget, tripDates } from './validation';
 import type { Settings, TripDraft } from './types';
@@ -28,12 +30,14 @@ export const tripSkeletonSchema = z.object({
     city: z.string().trim().min(1).max(40),
     theme: z.string().trim().min(2).max(40),
     places: z.array(z.string().trim().min(2).max(32)).max(8).optional(),
-    highlights: z.array(z.string().trim().min(1).max(60)).min(1).max(8),
+    activities: z.array(activitySchema).max(16).optional(),
+    highlights: z.array(z.string().trim().min(1).max(100)).min(1).max(16),
     flavorHint: z.string().trim().max(140).optional(),
   })).min(1).max(14),
 });
 
 export type TripSkeleton = z.infer<typeof tripSkeletonSchema> & {
+  review?: ReturnType<typeof balanceRoute>;
   transportPreview?: Awaited<ReturnType<typeof previewTransport>>;
 };
 
@@ -53,8 +57,15 @@ const skeletonParams = Type.Object({
     date: Type.String(),
     city: Type.String(),
     theme: Type.String({ description: '6-14字凝练主题' }),
-    places: Type.Optional(Type.Array(Type.String(),{description:'从 highlights 逐字摘取具体景点地名，用于住宿通勤比较，不含活动、酒店、餐饮和交通'})),
-    highlights: Type.Array(Type.String(), { description: '3-5个简短活动，按时间顺序排列，每条不超过40字，必去景点用全名' }),
+    activities: Type.Array(Type.Object({
+      name:Type.String({description:'一个具体地点的全名，或一项接驳安排，不要串联多个地点'}),
+      period:Type.Union(['上午','午间','下午','傍晚','夜间'].map(v=>Type.Literal(v))),
+      kind:Type.Union(['游览','接驳','备选'].map(v=>Type.Literal(v))),
+      minutes:Type.Integer({minimum:0,description:'停留分钟，按真实体验预留'}),
+      transfer:Type.Integer({minimum:0,description:'前往该处的转场分钟，远郊计入往返'}),
+      intensity:Type.Union(['轻','中','高'].map(v=>Type.Literal(v))),
+      reason:Type.Optional(Type.String({description:'备选说明取舍原因'})),
+    }),{minItems:1,maxItems:16}),
     flavorHint: Type.Optional(Type.String({ description: '一句话在地风味品类或街区漫步提示（如当地时令面食、老街小吃聚集区，不杜撰具体餐馆名）' })),
   })),
 });
@@ -73,15 +84,31 @@ function cleanSkeleton(raw: TripSkeleton): TripSkeleton {
   };
 }
 
-function parseSkeleton(raw: unknown, draft: TripDraft): TripSkeleton {
-  const result = cleanSkeleton(tripSkeletonSchema.parse(raw));
+export function parseSkeleton(raw: unknown, draft: TripDraft, legs:Awaited<ReturnType<typeof previewTransport>>=[], trim=false): TripSkeleton {
+  const input=z.object({days:z.array(z.object({date:z.string(),activities:z.array(activitySchema).min(1).max(16)})).max(14)}).parse(raw);
+  const result = cleanSkeleton(tripSkeletonSchema.parse({...raw as object,days:input.days.map((d,i)=>({
+    ...(raw as TripSkeleton).days[i], highlights:d.activities.map(a=>a.name)
+  }))}));
   const dates = tripDates(draft);
   if (result.days.length !== dates.length || result.days.some((day,i)=>day.date!==dates[i])) {
     throw new Error('初稿日期缺失、重复或乱序。请按顺序完整提交 '+dates.join('、')+' 每一天的行程，缩短文案，不要省略日期。');
   }
-  if(result.days.some(day=>day.highlights.some(line=>/[（(、，→]$/.test(line.trim())))){
+  if(result.days.some(day=>(day.activities?.filter(a=>a.kind==='游览').map(a=>a.name)??day.highlights).some(line=>/[（(、，→]$/.test(line.trim())))){
     throw new Error('初稿中有未写完的安排，请精简文字并重新提交完整行程。');
   }
+  const review=balanceRoute(input.days,draft,legs,trim);
+  result.review=review;
+  result.title=result.title.replace(/(?:[一二三四五六七八九十两]+|\d+)\s*(?:日|天)(?:游|行)?(?=[:：·\s]|$)/,dates.length+'日');
+  result.days.forEach((day,i)=>{
+    const rows=review[i].activities;
+    day.activities=rows;
+    if(rows.some(a=>a.kind==='备选' && day.theme.includes(a.name)))
+      day.theme=rows.filter(a=>a.kind==='游览').map(a=>a.name).join(' · ').slice(0,40)||'接驳与休息';
+    day.places=rows.filter(a=>a.kind==='游览').map(a=>a.name);
+    day.highlights=rows.filter(a=>a.kind!=='备选').map(routeLine);
+    if(!day.highlights.length)day.highlights=['预留休息与接驳'];
+    if(rows.some(a=>a.kind==='备选'))day.flavorHint=undefined;
+  });
   const missing=missingSkeletonVisits(result,draft);
   if(missing.length)throw new Error('请将必去地点写入具体日期的活动，并使用完整地名：'+missing.join('、'));
   const last = result.days[result.days.length - 1];
@@ -91,6 +118,10 @@ function parseSkeleton(raw: unknown, draft: TripDraft): TripSkeleton {
   if (morningReturn && /(?:午后|下午(?!茶)|傍晚|晚上)(?:回|返|取|前往|去|再|到|游|逛|参观|出发|抵达)/.test(plan.slice(0, morningReturn.index))) {
     throw new Error(last.date + ' 的午后活动排在上午返程前。请删减活动或修正返程时间，按先后顺序重新提交完整骨架。');
   }
+  const issues=review.flatMap((r,i)=>r.load.issues.map(m=>dates[i]+m));
+  if(!trim && issues.length)throw new Error(issues.join('；')+'。重新分配到有余量的日期，非必去转备选，不要缩短游览或删除必去。');
+  if(review.some(r=>r.activities.some(a=>a.kind==='备选' && result.summary.includes(a.name))) || issues.length)
+    result.summary='共 '+dates.length+' 天，按抵离时间安排游览。备选地点不计入当天路线。';
   return result;
 }
 
@@ -104,14 +135,18 @@ export async function generateTripSkeleton(
   const dates = tripDates(draft);
   const transportPreview = settings.searchEnabled
     ? await previewTransport(draft, new ResearchSession(settings, signal, () => {}), signal) : [];
+  const {first,last}=travelWindows(draft,transportPreview);
+  const windowHint=[first>=18?'首日晚抵，只安排接驳入住，不能安排暮色游览。':first>0?'首日最早可游览时间（小时）'+first:'',
+    last<=10?'末日早返，只安排退房与接驳。':last<24?'末日最晚结束游览时间（小时）'+last:''].join(' ');
   let accepted: TripSkeleton | undefined;
+  let attempts=0;
   const submitTool: AgentTool<typeof skeletonParams> = {
     name: 'submit_trip_skeleton',
     label: '提交行程骨架',
     description: '提交两段式规划第一阶段的行程骨架：标题、引言、下榻片区、初步预算分配、每日主题与核心游览锚点、在地风味建议。',
     parameters: skeletonParams,
     execute: async (_id, params) => {
-      accepted = parseSkeleton(params, draft);
+      accepted = parseSkeleton(params, draft, transportPreview, ++attempts>=2);
       return {
         content: [{ type: 'text', text: JSON.stringify({ accepted: true, days: accepted.days.length }) }],
         details: { days: accepted.days.length },
@@ -125,21 +160,21 @@ export async function generateTripSkeleton(
     signal,
     stage: 'skeleton',
     title: '生成行程骨架',
-    maxRounds: 2,
-    maxCalls: 2,
-    maxTokens: Math.max(3200, 900 + tripDates(draft).length * 440),
-    maxElapsedMs: 35000,
+    maxRounds: 3,
+    maxCalls: 3,
+    maxTokens: Math.max(3200, 1400 + tripDates(draft).length * 650),
+    maxElapsedMs: 65000,
     forceToolName: 'submit_trip_skeleton',
     systemPrompt: `你是「拾途」的旅行策划师，正在执行两段式规划的第一步——快速为旅行者拟定清晰、合拍的行程骨架，便于确认大方向后再深入查证票务、住宿与高德路线。
 
-${editorialVoicePrompt}
+${buildEditorialVoicePrompt(settings.editorialStyle, settings.editorialStyleNote)}
 
 要求：\n${timingRule}\n1. 覆盖全部日期（${dates.join('、')}），首日考虑 ${draft.startTime} 后出发，末日留足返程时间（${draft.endTime} 前到家）。
 2. 有空想去仅在顺路且时间充足时安排，不为凑数压缩游览。必去地点必须安排进对应日期，不同日期不重复安排同一核心景点，也不要借踩线、外观、路过反复安排。每天按实际时间先后排列，末日取行李、前往车站均在返程前完成。
 3. 初步预算分配总额贴近 ${totalBudget(draft)} 元（${draft.travelers} 人，${draft.includeTransport ? '含往返大交通' : '不含往返大交通'}）。
 4. 餐饮与漫步给真实的「在地风味品类与街区建议」（flavorHint），不杜撰具体餐馆名或实时票价。
 5. 仅通过 submit_trip_skeleton 提交。`,
-    userPrompt: `请为以下需求生成行程骨架。往返候选：${JSON.stringify(transportPreview)}\n${planningInput(draft,'route')}`,
+    userPrompt: `请为以下需求生成行程骨架。${budgetBrief(draft,transportPreview)}严格遵守以下估算边界：${windowHint}。若长途往返挤占两天，明确建议比较飞机或延长行程。往返候选：${JSON.stringify(transportPreview)}\n${planningInput(draft,'route')}`,
     tools: [submitTool],
   });
   if (!accepted) throw new Error('骨架生成未返回有效方案，请重试或直接生成完整行程。');
@@ -156,13 +191,14 @@ export async function reviseTripSkeleton(
 ): Promise<TripSkeleton> {
   if (!canUseLlm(settings, 'fast')) throw new Error('请先在「设置」中配置模型连接');
   let accepted: TripSkeleton | undefined;
+  let attempts=0;
   const submitTool: AgentTool<typeof skeletonParams> = {
     name: 'submit_trip_skeleton',
     label: '提交微调骨架',
     description: '提交微调后的完整行程骨架。',
     parameters: skeletonParams,
     execute: async (_id, params) => {
-      accepted = parseSkeleton(params, draft);
+      accepted = parseSkeleton(params, draft, skeleton.transportPreview, ++attempts>=2);
       return {
         content: [{ type: 'text', text: JSON.stringify({ accepted: true }) }],
         details: { days: accepted.days.length },
@@ -176,13 +212,13 @@ export async function reviseTripSkeleton(
     signal,
     stage: 'skeleton-revise',
     title: '微调行程骨架',
-    maxRounds: 2,
-    maxCalls: 2,
-    maxTokens: Math.max(3200, 900 + tripDates(draft).length * 440),
-    maxElapsedMs: 35000,
+    maxRounds: 3,
+    maxCalls: 3,
+    maxTokens: Math.max(3200, 1400 + tripDates(draft).length * 650),
+    maxElapsedMs: 65000,
     forceToolName: 'submit_trip_skeleton',
-    systemPrompt: `你是「拾途」的旅行策划师。${timingRule}请仅按用户的最新反馈微调行程骨架，保留用户未提出异议的日期、片区与必去亮点。有空想去可按时间取舍。保持凝练清雅的汉语表达，仅通过 submit_trip_skeleton 提交更新后的完整骨架。`,
-    userPrompt: `${planningInput(draft,'route')}\n当前需求：${JSON.stringify({ origin: draft.origin, destination: draft.destination, dates: tripDates(draft), travelers: draft.travelers, budget: totalBudget(draft), mustVisit: draft.mustVisit })}\n当前骨架：${JSON.stringify(skeleton)}\n用户微调意见：${feedback}`,
+    systemPrompt: `你是「拾途 · Soulway」的旅行策划师。${timingRule}请仅按用户的最新反馈微调行程骨架，保留用户未提出异议的日期、片区与必去亮点。有空想去可按时间取舍。\n${buildEditorialVoicePrompt(settings.editorialStyle, settings.editorialStyleNote)}\n仅通过 submit_trip_skeleton 提交更新后的完整骨架。`,
+    userPrompt: `${budgetBrief(draft,skeleton.transportPreview??[])}\n${planningInput(draft,'route')}\n当前需求：${JSON.stringify({ origin: draft.origin, destination: draft.destination, dates: tripDates(draft), travelers: draft.travelers, budget: totalBudget(draft), mustVisit: draft.mustVisit })}\n当前骨架：${JSON.stringify({...skeleton,review:undefined})}\n用户微调意见：${feedback}`,
     tools: [submitTool],
   });
   if (!accepted) throw new Error('骨架微调未完成，原骨架已保留。');
@@ -199,13 +235,17 @@ export function skeletonToPlanningNotes(skeleton: TripSkeleton,stayLines?:string
     `标题方向：${skeleton.title}`,
     ...(stayLines??[`建议下榻片区：${skeleton.stayArea}（${skeleton.stayReason}）`]),
     ...dayLines,
+    ...skeleton.days.flatMap(day=>{
+      const optional=day.activities?.filter(a=>a.kind==='备选').map(a=>a.name);
+      return optional?.length ? ['备选（仅供替换，不额外加入） '+day.date+' '+optional.join('、')] : [];
+    }),
   ].join('\n');
 }
 
 
 function missingSkeletonVisits(skeleton:TripSkeleton,draft:TripDraft){
   const clean=(s:string)=>s.replace(/[\s·（）()]/g,'').replace(/风景名胜区|风景区|景区$/,'');
-  return requiredPlaces(draft).filter(name=>!skeleton.days.some(day=>day.highlights.some(line=>
+  return requiredPlaces(draft).filter(name=>!skeleton.days.some(day=>(day.activities?.filter(a=>a.kind==='游览').map(a=>a.name)??day.highlights).some(line=>
     clean(line).includes(clean(name)) && !/仅路过|仅预约|取消游览|不去|放弃游览/.test(line)
   )));
 }
@@ -221,6 +261,6 @@ export function confirmedNotes(skeleton:TripSkeleton,draft:TripDraft,choices:Rec
   const full=join(skeletonToPlanningNotes(skeleton,stayLines));
   if(full.length<=3000)return full;
   const compact=join(['【已确认初稿】',...stayLines,...skeleton.days.map(day=>
-    day.date+' '+day.city+' '+day.highlights.join(' → '))].join('\n'));
+    day.date+' '+day.city+' '+day.highlights.join(' → ')+(day.activities?.some(a=>a.kind==='备选')?'\n仅替换：'+day.activities.filter(a=>a.kind==='备选').map(a=>a.name).join('、'):''))].join('\n'));
   return compact.length<=3000?compact:undefined;
 }

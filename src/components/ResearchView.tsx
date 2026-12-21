@@ -113,8 +113,8 @@ export default function ResearchView({ draft, progress, events, sources, busy, o
           {readyDays > 0 && <button disabled={readingDays} onClick={() => void showDays()}>{readingDays ? '读取中…' : `已生成 ${readyDays} 天`} <ArrowUpRight size={15} aria-hidden/></button>}
           {read > 0 && <button onClick={()=>showSources()}>已查 {read} 份资料 <ArrowUpRight size={15} aria-hidden/></button>}
           {railPages > 0 && <p>已读取 {railPages} 份指定日期的列车票价</p>}
-          {flightPages > 0 && <p>已读取航班起价，含税总价待核</p>}
-          {quotedHotels > 0 && <p>已核对 {quotedHotels} 家酒店的入住条件与报价</p>}
+          {flightPages > 0 && <p>已读取航班参考起价</p>}
+          {quotedHotels > 0 && <p>已查到 {quotedHotels} 家酒店的房型与报价</p>}
           {blockedPages > 0 && <p>{blockedPages} 个网页访问受限</p>}
           {checkpointError && <p role="alert">{checkpointError}</p>}
         </aside>

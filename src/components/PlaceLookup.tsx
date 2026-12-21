@@ -37,7 +37,6 @@ export function PlaceCandidates({ trip, name, busy, onSelect }: { trip: SavedTri
     <div className={`place-decision ${selected ? 'resolved' : state.kind === 'not_queried' ? 'not-queried' : ''}`}>
       <div className="place-decision-heading">{busy && !selected ? <LoaderCircle size={15} className="spin"/> : selected ? <CheckCircle2 size={15}/> : <Search size={15}/>}<strong>{selected ? `${lookup?.selection === 'manual' ? '你的选择' : decision?.kind === 'area' ? '采用区域参考点' : '已定位'} · ${selected.name}` : busy ? '正在查询位置' : state.label}</strong></div>
       <p>{busy && !selected ? '正在查询并匹配实际位置，完成后会保存结果。' : state.reason}</p>
-      {selected && decision?.kind === 'area' && <small className="place-area-note">用于安排此区域的接驳与停留；不代表已选定餐厅或核实营业、价格。</small>}
       {!!decision?.evidenceUrls.length && <div className="place-evidence">{decision.evidenceUrls.slice(0, 3).map((url, index) => <button key={url} className="text-button" onClick={() => void openExternal(url).catch(() => {})}>查看{url.includes('amap.com') ? '地图' : '网页'}依据{decision.evidenceUrls.length > 1 ? ` ${index + 1}` : ''}</button>)}</div>}
       {!selected && !busy && <button className="text-button" onClick={() => onSelect({ force: true, investigate: state.kind === 'ambiguous' || state.kind === 'empty', keyword: { name, query: name } })}>{state.kind === 'not_queried' ? '查询位置' : state.kind === 'failed' ? '重试位置查询' : '让助手补查位置'}</button>}
     </div>

@@ -12,7 +12,7 @@ import {
   type Usage,
 } from '@earendil-works/pi-ai';
 import { z } from 'zod';
-import { request } from '../platform/bridge';
+import { request, streamCounselChat } from '../platform/bridge';
 import type { ApiSession } from './api-session';
 import { prepareChatPayload, resolveLlmEndpoint, type LlmSlot } from './providers';
 import type { Settings } from './types';
@@ -142,6 +142,7 @@ function mapUsage(rawUsage?: z.infer<typeof openAiChoiceSchema>['usage']): Usage
 }
 
 export type ShituStreamConfig = {
+  onCounselText?:(text:string)=>void;
   settings: Settings;
   slot?: LlmSlot;
   session?: ApiSession;
@@ -227,7 +228,7 @@ export function createShituStreamFn(config: ShituStreamConfig): StreamFn {
                 essential: config.essential,
                 keepModels: config.keepModels,
               })
-            : request('chat', payload, signal),
+            : config.onCounselText ? streamCounselChat(payload,signal,config.onCounselText) : request('chat', payload, signal),
           signal,
         );
 

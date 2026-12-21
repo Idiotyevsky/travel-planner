@@ -253,7 +253,7 @@ describe('hotel-workspace discovery & user selection', () => {
     expect(list[0].roomName).toBe('精致大床房');
     expect(list[0].nightlyPrice).toBe(85);
     expect(list[0].priceType).toBe('page');
-    expect(list[0].priceSourceLabel).toBe('携程实价');
+    expect(list[0].priceSourceLabel).toBe('携程页面价');
     expect(list[0].budgetFit).toBe('fit');
     // Airport hotel ranks below West Street hotel even with a snippet price
     expect(list[1].name).toContain('机场');

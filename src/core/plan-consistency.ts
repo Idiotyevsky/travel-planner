@@ -1,3 +1,4 @@
+import {paceLimits} from './pace-limits';
 import type { Check, TravelPlan, TripDraft } from './types';
 import { dateNumber } from './dates';
 import { activityTransportMode, linkedTransportOption } from './transport-mode';
@@ -27,8 +28,10 @@ export function routePriorities(draft: TripDraft) {
 
 export function schedulingPriorities(draft: TripDraft) {
   const priorities = routePriorities(draft);
-  if (!priorities.must.length && !priorities.optional.length) return '';
-  return '\n游览优先级（数据）' + JSON.stringify(priorities) +
+  const limits=paceLimits[draft.pace];
+  const rhythm='\n每日纯游览建议不超过'+limits.visit+'分钟，含市内转场约'+limits.usable+'分钟，另留午餐'+limits.lunch+'分钟、机动'+limits.margin+'分钟。优先按初稿的停留与转场估时排，实际交通和开放时间优先。备选仅用于替换。早返前夜至少留8小时休息。';
+  if (!priorities.must.length && !priorities.optional.length) return rhythm;
+  return rhythm+'\n游览优先级（数据）' + JSON.stringify(priorities) +
     '\n先按已选往返班次、接驳、已订和固定活动圈定可用时间。preferredDays 是初稿意向，抵离有变须跨日重排，说明改动原因。先给每个 must 留出实际游览时段，再填 optional。不能为保留可选景点挤掉必去；不得用附近吃饭、路过、预约代替游览。用完整地点名，遵守开放时段和真实停留时长。';
 }
 
@@ -142,9 +145,67 @@ export function duplicateSightVisits(plan: Pick<TravelPlan, 'days'>) {
   }));
 }
 
+// A quoted service is usable only if the ride, timetable and trip boundary agree.
+export function railConflicts(plan:TravelPlan,draft:TripDraft) {
+  return plan.days.flatMap(day=>day.items.flatMap(item=>{
+    if(item.category!=='transport'||!item.bookingId)return [];
+    const booking=plan.bookings.find(b=>b.id===item.bookingId&&b.category==='transport');
+    const option=booking?.options.find(o=>o.selected);
+    const service=option?.transportService;
+    if(!booking||!option||service?.mode!=='rail')return [];
+    const {departure,arrival,serviceId}=service;
+    if(departure.date!==arrival.date)return []; // overnight legs have separate endpoint validation
+    const ids=item.title.match(/(?<![A-Z0-9])[GDCZTKYS]\d{1,5}(?![A-Z0-9])/gi)||[];
+    const wrongId=ids.some(id=>id.toUpperCase()!==serviceId.toUpperCase()) ||
+      (!ids.length && /[GDCZTKYS]\d{1,5}/i.test(item.transport) && !namesTransportService(item.transport,service));
+    const wrongWindow=departure.date===draft.startDate&&departure.time<draft.startTime ||
+      arrival.date===draft.endDate&&arrival.time>draft.endTime;
+    if(!wrongId&&!wrongWindow&&day.date===departure.date&&item.start<=departure.time&&item.end>=arrival.time&&
+      (item.optionIndex===undefined||booking.options[item.optionIndex]===option))return [];
+    const message=`${day.date}「${item.title}」${item.start}–${item.end} 与票务 ${serviceId} ${departure.date} ${departure.time}–${arrival.time} 不一致或超出出行窗口。请重选符合首末日要求的车次，同步日程、接驳和费用。`;
+    return [{booking,day,item,service,check:{code:'rail_window_mismatch',scope:booking.id,severity:'error' as const,message}}];
+  }));
+}
+
+// Only used when producing a new trip, never when reopening or editing a booked trip.
+export function releaseConflictingRail(plan:TravelPlan,draft:TripDraft) {
+  for(const {booking,item,service,day} of railConflicts(plan,draft)){
+    const route=service.departure.station+' → '+service.arrival.station;
+    const label=route+'（车次待选）';
+    for(const option of booking.options)option.selected=false;
+    booking.title=label;
+    booking.when='待核对符合出行窗口的车次';
+    booking.alternative='可比较其他班次或改用飞机，确认后重新安排接驳。';
+    booking.strategy='候选时刻与日程不匹配，未选定车次。请重新查询并核对前后接驳。';
+    item.title=label;
+    item.transport='铁路 · 时段暂估';
+    item.description='暂留交通时间，尚无匹配车次。费用仅为预算预留。';
+    for(const neighbour of day.items){
+      if(neighbour===item||neighbour.category!=='transport'||neighbour.bookingId)continue;
+      if(/(?:检票|候车|接驳|进站|出站)/.test(neighbour.title) && /[GDCZKT]\d{1,5}/i.test(neighbour.description)){
+        neighbour.description='车次尚未选定，请在确认班次后重新核对接驳与候车时间。';
+      }
+    }
+    delete item.optionIndex;
+    delete item.bookingId;
+    item.cost=null;
+    item.sourceIds=[];
+    for(const category of plan.budget)for(const line of category.items||[]){
+      if(!namesTransportService(line.label,service))continue;
+      if(/20\d{2}-\d{2}-\d{2}/.test(line.label)&&!line.label.includes(day.date))continue;
+      line.label=day.date+' '+route+' 交通预留';
+      line.basis='按备选票价暂估，车次待选';
+      line.priceType='estimate';
+    }
+    plan.summary=plan.days.map(d=>d.date+' '+d.items.filter(i=>i.category==='sight'||i.category==='transport').map(i=>i.title).join('、')).join('；').slice(0,1500);
+  }
+}
+
 export function jointChecks(plan:TravelPlan,draft:TripDraft) {
-  const checks:Check[]=[];
-  if(plan.days.length<2) return checks;
+  const checks:Check[]=railConflicts(plan,draft).map(row=>row.check);
+  for(const day of plan.days)for(const item of day.items)if(item.title.endsWith('（车次待选）'))
+    checks.push({code:'rail_unresolved',severity:'warning',scope:day.date,message:day.date+' '+item.title+'，接驳与票价待核实。'});
+  const limits=paceLimits[draft.pace];
   const must=requiredPlaces(draft);
   for (const day of plan.days) {
     const arrival=day.items.find(i=>i.category==='hotel' && minutes(i.start)>=1320);
@@ -175,7 +236,20 @@ export function jointChecks(plan:TravelPlan,draft:TripDraft) {
         message:day.date+' 午间连续游览和转场，11:30–15:00 没有连续 30 分钟休息。请安排午餐，优先前移或后移顺路景点，不压缩实际通勤。'});
     }
     const count=must.length-missingRequiredPlaces({days:[{...day,items:visits}]},draft).length;
-    if(count>=4 && minutes(visits[visits.length-1].end)-minutes(visits[0].start)>=540 &&
+    const occupiedMinutes=visits.reduce((n,v)=>n+Math.max(0,minutes(v.end)-minutes(v.start)),0);
+    const heavy=visits.filter(v=>/博物[馆院]|美术馆|纪念馆|遗址/.test(v.title+v.location)).length;
+    const nextDay=plan.days[plan.days.indexOf(day)+1];
+    const nextStart=nextDay?.items.find(i=>i.category==='transport'||i.category==='sight');
+    const shortRest=nextStart && visits.some(v=>minutes(v.end)>=1200 && 1440-minutes(v.end)+minutes(nextStart.start)<480);
+    const prior=plan.days[plan.days.indexOf(day)-1];
+    const consecutive=prior && occupiedMinutes>=limits.visit &&
+      prior.items.filter(i=>i.category==='sight').reduce((n,i)=>n+minutes(i.end)-minutes(i.start),0)>=limits.visit;
+    if(shortRest || occupiedMinutes>limits.visit || heavy>=(draft.pace==='packed'?4:3) || consecutive){
+      checks.push({severity:'warning',code:'day_visit_pressure',scope:day.date,
+        message:day.date+' '+[shortRest && '次日出发前不足8小时休息',occupiedMinutes>limits.visit && '纯游览'+occupiedMinutes+'分钟，超过建议'+limits.visit+'分钟',
+          heavy>=(draft.pace==='packed'?4:3) && '文化场馆过于集中',consecutive && '连续两天安排较满'].filter(Boolean).join('，')+
+          '。优先调整非必去或跨日重排，保留固定安排，不用缩短停留来凑数。'});
+    } else if(count>=4 && minutes(visits[visits.length-1].end)-minutes(visits[0].start)>=540 &&
       plan.days.some(d=>d!==day && !d.items.some(i=>i.category==='sight'))){
       checks.push({severity:'warning',code:'day_visit_pressure',scope:day.date,
         message:day.date+' 集中了 '+count+' 个必去点，首末景点跨度至少 9 小时。请结合住宿和车站位置，核对能否将顺路且开放的地点移到其他日期，保留正餐与休息。'});

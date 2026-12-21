@@ -80,3 +80,21 @@ it('retains a multi-day taxi patch and splits midnight check-in without a second
   expect(plan.days[0].items[0].end).toBe('23:59');
   expect(plan.days[1].items[0]).toMatchObject({start:'00:00',end:'00:15',cost:0});
 });
+
+it('allows shifting ordinary items on trips with fixed commitments while still protecting the fixed item itself',()=>{
+  const {plan,draft,day}=sample();
+  day.city=draft.destination;
+  day.items.push({
+    category:'sight',title:'参加行业交流会',start:'16:00',end:'17:30',location:'国际会议中心',
+    cost:0,description:'',transport:'',sourceIds:[],
+  } as typeof day.items[number]);
+  draft.fixedCommitments=[{
+    id:'fc-1',kind:'event',date:day.date,title:'行业交流会',city:draft.destination,
+    location:'国际会议中心',startTime:'16:00',endTime:'17:30',
+  }];
+  // Shifting an ordinary museum/meal item on the same day must succeed.
+  const revised=tryTimings(plan,draft,[{id:day.date+'#2',start:'09:00',end:'10:30'}]);
+  expect(revised.days[0].items[1].start).toBe('09:00');
+  // Shifting the confirmed fixed commitment item itself must still be rejected.
+  expect(()=>tryTimings(plan,draft,[{id:day.date+'#5',start:'16:30',end:'18:00'}])).toThrow('属于受保护安排');
+});

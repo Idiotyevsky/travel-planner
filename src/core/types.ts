@@ -56,7 +56,7 @@ export const draftSchema = z.object({
   })).max(60).optional(),
   spotResearch: z.array(z.object({
     city:z.string().max(80),name:z.string().max(80),duration:z.string().max(40),
-    advice:z.string().max(180),sourceCount:z.number().int().nonnegative(),
+    suburb:z.literal(true).optional(),advice:z.string().max(180),sourceCount:z.number().int().nonnegative(),
   })).max(32).optional(),
   fixedCommitments: z.array(fixedCommitmentSchema).max(30).optional(),
   mobility: mobilitySchema.optional(),
@@ -118,6 +118,8 @@ export const diningSchema = z.object({
   selectedId: z.string().optional(),
   options: z.array(z.object({
     place: placeSchema, meters: z.number().nonnegative(),
+    publicMenu:z.object({url:z.string().max(1500).regex(/^https:\/\//),price:z.number().positive().optional(),
+      hours:z.string().max(60).optional(),dishes:z.array(z.string().max(20)).max(4),checkedAt:z.string().datetime()}).optional(),
     localFood:z.object({name:z.string().max(12),source:z.string().max(1500)}).optional(),
     baseScore:z.number().finite().optional(), reason:z.string().max(240).optional(),
     review:dianpingEvidenceSchema.extend({checkedAt:z.string().datetime()}).optional(),
@@ -434,6 +436,8 @@ export type Settings = {
   searchEnabled: boolean;
   searchProvider?: import('./providers').SearchProviderId;
   apiPolicy?: ApiPolicy;
+  editorialStyle?: import('./editorial-voice').EditorialStyle;
+  editorialStyleNote?: string;
   hasKey: boolean;
   savedProviderKeys?: string[];
   hasFastKey?: boolean;
@@ -443,7 +447,7 @@ export type Settings = {
   hasAmapJsKey?: boolean;
   hasAmapJsSecurity?: boolean;
 };
-export type Operation = 'chat' | 'models' | 'search' | 'read_page' | 'load_image' | 'map_tile' | 'amap_poi' | 'amap_nearby' | 'amap_geocode' | 'amap_weather' | 'amap_route' | 'amap_route_detail';
+export type Operation = 'chat' | 'models' | 'search' | 'read_page' | 'load_image' | 'map_tile' | 'amap_poi' | 'amap_nearby' | 'amap_geocode' | 'amap_weather' | 'open_meteo' | 'amap_route' | 'amap_route_detail';
 export type Progress = { text: string; detail?: string; event?: ResearchEvent; sources?: Source[]; budget?: BudgetStrategy; requirements?: TripDraft; usage?: ApiRun; phase?: 'research' | 'planning' | 'checking' };
 
 export function localDate(date = new Date()): string {

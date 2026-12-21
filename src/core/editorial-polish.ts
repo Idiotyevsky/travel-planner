@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ApiSession } from './api-session';
 import { runPiToolLoop } from './agent-harness';
 import { canUseLlm } from './providers';
-import { editorialPolishSystemPrompt } from './editorial-voice';
+import { buildEditorialPolishSystemPrompt, getEditorialStylePreset } from './editorial-voice';
 import type { Settings, TravelPlan, TripDraft } from './types';
 
 const polishSchema = z.object({
@@ -169,6 +169,7 @@ export async function polishPlanCopy(
       };
     },
   };
+  const stylePreset = getEditorialStylePreset(settings.editorialStyle);
   try {
     await runPiToolLoop({
       settings,
@@ -176,15 +177,15 @@ export async function polishPlanCopy(
       signal,
       session,
       stage: 'editorial-polish',
-      title: '文案润色',
+      title: `文案润色（${stylePreset.label}）`,
       maxRounds: 2,
       maxCalls: 2,
       maxTokens: 4500,
       maxElapsedMs: 45000,
       essential: false,
       forceToolName: 'submit_editorial_polish',
-      systemPrompt: editorialPolishSystemPrompt,
-      userPrompt: `请润色以下行程文案，保留全部真实事实、预约与交通提醒，消除审计腔与内部编号，确保每日主题与当日实际游览完全一致：\n${JSON.stringify(snapshot)}`,
+      systemPrompt: buildEditorialPolishSystemPrompt(settings.editorialStyle, settings.editorialStyleNote),
+      userPrompt: `请按【${stylePreset.label}】风格润色以下行程文案，保留全部真实事实、预约与交通提醒，消除审计腔与内部编号，确保每日主题与当日实际游览完全一致：\n${JSON.stringify(snapshot)}`,
       tools: [submitTool],
     });
   } catch (error) {

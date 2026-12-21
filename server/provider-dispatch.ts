@@ -5,7 +5,7 @@ import { apiPolicies, type ApiRun } from '../src/core/api-usage';
 import { dispatchPolicySchema } from '../src/core/provider-dispatch';
 import type { ProviderRateLimit } from '../src/core/provider-rate-limit';
 
-const operations = new Set(['chat', 'search', 'read_page', 'amap_poi', 'amap_nearby', 'amap_geocode', 'amap_weather', 'amap_route', 'amap_route_detail']);
+const operations = new Set(['chat', 'search', 'read_page', 'amap_poi', 'amap_nearby', 'amap_geocode', 'amap_weather', 'open_meteo', 'amap_route', 'amap_route_detail']);
 const permitSchema = z.object({ id: z.string().min(1).max(100), input: z.string() });
 const invalid = () => new DispatchConflict('调用参数与已保存的派发意图不符。', 'invalid_input');
 const unknown = () => new DispatchConflict('这次调用已有派发许可，回执可能仍在返回，请保留已有成果。', 'interrupted', false);

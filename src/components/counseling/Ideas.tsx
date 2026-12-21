@@ -42,7 +42,7 @@ function References({ city, settings, draft }: { city: string; settings: Setting
       });
       if (c.signal.aborted) return;
       setLinks(research.sources.slice(0, 3));
-      setStatus(research.sources.length ? topic + ' · 网页摘要，仅供参考' : '暂未找到资料，请稍后重试。');
+      setStatus(research.sources.length ? topic : '暂未找到相关资料，请稍后重试。');
     } catch {
       if (!c.signal.aborted) setStatus('查询失败，请检查搜索设置。');
     }
@@ -78,11 +78,11 @@ function References({ city, settings, draft }: { city: string; settings: Setting
                 onClick={() => void lookup(t)}
               >
                 <Search />
-                {t}
+                {t==='近期预报'?'16 天天气':t==='天气'?'搜索天气':t}
               </button>
             ))}
           </div>
-          <small role="status">{status || '按需调用地图或网页搜索。价格和时刻以预订渠道为准。'}</small>
+          {status && <small role="status" style={{whiteSpace:'pre-line'}}>{status}</small>}
           {links.map((l) => (
             <div key={l.url}>
               <button onClick={() => void openExternal(l.url).catch(() => setStatus('链接暂时无法打开'))}>

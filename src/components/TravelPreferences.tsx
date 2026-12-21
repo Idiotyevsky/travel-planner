@@ -62,10 +62,10 @@ export function MemoryControl({
       )}
       <small>
         {mode === 'off'
-          ? '已关闭，新对话与新行程不再读取或记录偏好。'
+          ? '已关闭，不再读取或记录偏好。'
           : mode === 'auto'
-            ? '自动记住明确习惯，可随时撤销；临时对话不记录。'
-            : '保存前先征求你同意；临时对话不记录。'}
+            ? '自动记住偏好，随时可改。'
+            : '保存前先征求同意。'}
       </small>
     </div>
   );
@@ -129,7 +129,6 @@ export function PreferenceStrip({ draft, update }: { draft: TripDraft; update: (
               </label>
             );
           })}
-          <small>仅作用于本次行程，手填内容优先。</small>
         </div>
       )}
     </section>

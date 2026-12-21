@@ -143,7 +143,11 @@ fn valid_research(draft: &Value) -> bool {
     };
     let spots = draft.get("spotResearch").is_none_or(|v| v.as_array().is_some_and(|a| {
         a.len() <= 32 && a.iter().all(|r| {
-            r.as_object().is_some_and(|o| o.len() == 5) &&
+            r.as_object().is_some_and(|o| match o.get("suburb") {
+                None => o.len() == 5,
+                Some(Value::Bool(true)) => o.len() == 6,
+                _ => false,
+            }) &&
             text(r,"city",80) && text(r,"name",80) && text(r,"duration",40) &&
             text(r,"advice",180) && r["sourceCount"].as_u64().is_some()
         })
@@ -771,6 +775,10 @@ mod tests {
         let mut input = draft("泉州");
         let created = create(&mut db, "study", &input).unwrap();
         input["spotResearch"] = json!([{"city":"泉州","name":"开元寺","duration":"2小时","advice":"清晨游览","sourceCount":2}]);
+        assert!(serialize_draft(&input).is_ok());
+        input["spotResearch"][0]["suburb"] = json!(false);
+        assert!(serialize_draft(&input).is_err());
+        input["spotResearch"][0]["suburb"] = json!(true);
         input["travelResearch"] = json!([{"city":"泉州","place":"开元寺","topic":"route","kind":"评论","stance":"提醒","excerpt":"开元寺早上人少","url":"https://www.xiaohongshu.com/explore/001234567890"}]);
         let saved = save_draft(&mut db, "study", created.revision, &input).unwrap();
         let loaded = load(&db, "study").unwrap().unwrap();

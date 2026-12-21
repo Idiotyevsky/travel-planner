@@ -137,7 +137,7 @@ export function tripMarkdown(trip: SavedTrip): string {
     ...(fareLines.length ? ['## 票价待核对', '', ...fareLines, ''] : []),
     ...(transportLines.length ? ['## 班次时刻与站点', '', ...transportLines, ''] : []),
     '## 行李清单', '', ...plan.packing.map(item => `- [${trip.packedItems?.includes(item) ? 'x' : ' '}] ${item}`), '',
-    ...(weather.length ? ['## 出行天气', '', ...weather.map(row => `- ${row.date}${row.city ? ` · ${inline(row.city)}` : ''} · ${weatherRowText(row)}${row.status === 'forecast' ? ` · ${weatherPublishedAt(row.issuedAt)} · 资料 ${inline(row.sourceId)}` : ''}`), '', ...preparation.map(item => `- ${item}`), ''] : []),
+    ...(weather.length ? ['## 出行天气', '', ...weather.map(row => `- ${row.date}${row.city ? ` · ${inline(row.city)}` : ''} · ${weatherRowText(row)}${row.status === 'forecast' ? ` · ${weatherPublishedAt(row.issuedAt, row.provider)} · 资料 ${inline(row.sourceId)}` : ''}`), '', ...preparation.map(item => `- ${item}`), ''] : []),
     '## 出行提示', '', ...notes.general.map(item => `- ${item}`), '',
     ...(notes.archived.length ? ['### 原方案的天气备注', '', '早期规划记录，请以按日期核对的预报为准。', '', ...notes.archived.map(item => `- ${item}`), ''] : []),
     '## 具体订购候选', '', ...plan.bookings.flatMap(booking => booking.options.flatMap((option, index) => [`### ${option.name}`, option.detail, ...ticketPriceLine(booking, option), `退改：${ruleText(booking, 'cancellation', option.cancellation, index) || '未确认'}；条件：${ruleText(booking, 'conditions', option.conditions, index) || '未确认'}`, `网页：${option.url || '未取得'}；来源：${option.sourceIds.join('、') || '缺少依据'}`, option.evidence ? `网页原文：${option.evidence}` : '', ''])),

@@ -16,6 +16,11 @@ export function saveDiscoveryLog(lines:string[]){
 }
 
 const brief=(v:unknown,max:number)=>typeof v==='string'?v.trim().slice(0,max):'';
+const metaIntroPattern = /初访名片|供挑选|非行程|子点已合并|同类重复|已剔除|筛选过程|合并景区|按兴趣与片区挑选/;
+const cleanIntro = (v: unknown) => {
+  const text = brief(v, 220);
+  return text && !metaIntroPattern.test(text) ? text : '';
+};
 const pickParams=Type.Object({
   headline:Type.Optional(Type.String()),intro:Type.Optional(Type.String()),
   picks:Type.Array(Type.Object({id:Type.String(),reason:Type.String(),group:Type.String({description:'special 初访名片、personal 兴趣、nearby 街巷生活、culture 自然人文、outing 周边'})}))
@@ -107,19 +112,19 @@ export async function decideDiscovery({board,work,key,settings,signal,progress,l
     }
     if(chosen.size){
       board.headline=brief(args.headline,80)||board.city+' · 旅行精选';
-      board.intro=brief(args.intro,220)||'按兴趣与片区挑选，近郊建议单独预留时间。';
+      board.intro=cleanIntro(args.intro);
     }
     if(rows.length!==chosen.size)log.push('选点忽略无效或重复项 '+(rows.length-chosen.size));
     return chosen.size;
   }
   if(pool.length){
-    const prompt='制作供挑选的城市目录，不是最终行程。按代表性与兴趣排序，候选充分时选 '+(limit-6)+' 至 '+limit+' 处，禁止选择单家餐馆和普通店铺，禁止同时选择街区和街区内的小吃街；同一地点的简称和全称只选一个。landmark 是已核实的初访代表地点，尤其保留现代商圈、步行街和城市地标，兴趣只影响排序，不能因此省略城市名片。同一商圈的独立地标保留独立编号。覆盖初访名片、个性发现、街巷生活、自然人文与周边。保留必去，合并景区内子景点，少推重复或劝退地点。只填候选 C 编号。reason 写具体取舍，30字内。headline 和 intro 用简短中文。';
+    const prompt='制作供挑选的城市目录，不是最终行程。按代表性与兴趣排序，候选充分时选 '+(limit-6)+' 至 '+limit+' 处，禁止选择单家餐馆和普通店铺，禁止同时选择街区和街区内的小吃街；同一地点的简称和全称只选一个。landmark 是已核实的初访代表地点，尤其保留现代商圈、步行街和城市地标，兴趣只影响排序，不能因此省略城市名片。同一商圈的独立地标保留独立编号。覆盖初访名片、个性发现、街巷生活、自然人文与周边。保留必去，合并景区内子景点，少推重复或劝退地点。只填候选 C 编号。reason 写具体取舍，30字内。headline 用 8–16 字点出城市气质；intro 用一句简短有画面感的中文介绍这座城市（25字内），不要解释分组规则或筛选过程。';
     await submit('select_places','按旅行需求精选地点',pickParams,prompt,{input,routes:work.routes,candidates:pool.map(x=>x.ref)},choose);
     if(!chosen.size&&!unavailable)await submit('select_places','精简资料后重新选点',pickParams,prompt,{input,candidates:pool.slice(0,50).map(x=>x.ref)},choose);
   }
   if(!chosen.size){
     board.headline=board.city+' · 本地初筛';
-    board.intro='顾问未完成精选。按必去、已读资料和兴趣初筛，其余地点可在「全部地点」查看。';
+    board.intro='';
     const shortlist=pool.filter(x=>x.must||x.score>=0).slice(0,Math.min(24,10+input.days*2));
     for(const item of shortlist){
       item.spot.reserve=false;

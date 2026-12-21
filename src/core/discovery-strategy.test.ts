@@ -78,7 +78,7 @@ describe('城市调研策略',()=>{
     const submit=(dates:string[])=>response('submit_trip_skeleton',[{
       title:'泉州慢游',summary:'三天时间走过泉州古城的大街小巷。',stayArea:'古城',stayReason:'交通方便',
       budgetSplit:[{category:'交通',estimate:400,note:'预计'}],
-      days:dates.map((date,i)=>({date,city:'泉州',theme:'古城漫步',highlights:[i===1&&dates.length===2?'清净寺(':'古城漫步']}))
+      days:dates.map((date,i)=>({date,city:'泉州',theme:'古城漫步',activities:[{name:i===1&&dates.length===2?'清净寺(':'古城漫步',period:i===0?'下午':'上午',kind:'游览',minutes:60,transfer:15,intensity:'轻'}]}))
     }]);
     const dates=[draft.startDate,'2027-01-11',draft.endDate];
     request.mockResolvedValueOnce(submit(dates.slice(0,2))).mockResolvedValueOnce(submit(dates));
@@ -90,11 +90,12 @@ describe('城市调研策略',()=>{
     const submit=(returnTrip:string)=>response('submit_trip_skeleton',[{
       title:'泉州慢游',summary:'三天时间走过泉州古城的大街小巷。',stayArea:'古城',stayReason:'交通方便',
       budgetSplit:[{category:'交通',estimate:400,note:'预计'}],days:[{date:draft.endDate,city:'泉州',theme:'古城漫步',
-        highlights:['上午逛老城，午后回酒店取行李',returnTrip]}]
+        activities:[{name:'上午逛老城，午后回酒店取行李',period:'上午',kind:'游览',minutes:60,transfer:15,intensity:'轻'},
+          {name:returnTrip,period:returnTrip.startsWith('午前')?'上午':'傍晚',kind:'接驳',minutes:60,transfer:0,intensity:'轻'}]}]
     }]);
     request.mockResolvedValueOnce(submit('午前高铁返程')).mockResolvedValueOnce(submit('傍晚高铁返程'));
     const trip=await generateTripSkeleton({...draft,startDate:draft.endDate},settings,new AbortController().signal);
-    expect(trip.days[0].highlights[1]).toBe('傍晚高铁返程');
+    expect(trip.days[0].highlights[1]).toContain('傍晚高铁返程');
     expect(request).toHaveBeenCalledTimes(2);
   });
   it('等待人工验证的时间不消耗 Pi 和调研预算，继续时不重跑之前的模型调用',async()=>{

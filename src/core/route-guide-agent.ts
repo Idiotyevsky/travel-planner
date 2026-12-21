@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { ApiSession } from './api-session';
 import { runPiToolLoop } from './agent-harness';
 import { canUseLlm } from './providers';
+import { buildRouteGuideStyleRule } from './editorial-voice';
 import { savedDirection } from './directions';
 import { dayRouteStops, routeDirectionQuery, suggestedRouteMode } from './route-map';
 import { buildDeterministicRouteGuide, extractDirectionSteps, formatDistance, formatDuration, geographicBearing } from './route-guide';
@@ -113,13 +114,12 @@ export async function generateTripRouteGuides(
     const base = buildDeterministicRouteGuide(trip, idx);
     guides[day.date] = base;
     const digest = buildAmapDigestForDay(trip, idx);
-    if (digest.stops.length >= 2 && digest.stops.some(stop => stop.located)) {
+    if (digest.stops.length >= 2) {
       targetDigests.push(digest);
     }
   }
 
   if (!canUseLlm(settings, 'fast') || !targetDigests.length) return guides;
-  if (session && session.availableModels() < 1) return guides;
 
   let synthesized: z.infer<typeof agentRouteGuideSchema> | undefined;
   const submitTool: AgentTool<typeof submitRouteGuideParams> = {
@@ -148,15 +148,15 @@ export async function generateTripRouteGuides(
       maxCalls: 2,
       maxTokens: 3200,
       maxElapsedMs: 40000,
-      essential: false,
+      essential: true,
       forceToolName: 'submit_route_guide',
       systemPrompt: `你是「拾途」的路线图解策划师。你的任务是阅读高德地图返回的真实路径规划数据（线路号、上下车站、步行米数、耗时、票价、方位），将其提炼为旅行者一眼就能看懂的凝练汉语路线示意文案。
 
 要求：
 1. 严格忠于高德返回的数据：只能使用输入中真实出现的地铁/公交线路名、站点、耗时、距离、票价与方位，绝不编造线路号、站名、酒店品牌名或时间。
-2. 凝练清晰且有汉语行旅美感：
-   - headline：10–24字，点出起止方位与当日行旅气韵（如“钟楼启程，向东出城访秦陵，暮归曲江观大雁塔”）。
-   - stops：为地图上的每个站点提炼 2–8 字精炼短名（如把“姑苏区平江路历史街区”提炼为“平江路”，把“苏州姑苏区中档酒店（携程候选待核）”提炼为“姑苏下榻处”，把“美豪丽致酒店(西安钟鼓楼回民街店)”提炼为“美豪丽致酒店”），并可附 2–5 字简雅注脚（如“高铁抵苏”“入园赏景”“下榻休憩”）。
+2. 语言风格要求：
+   - ${buildRouteGuideStyleRule(settings.editorialStyle, settings.editorialStyleNote)}
+   - stops：为地图上的每个站点提炼 2–8 字精炼短名（如把“姑苏区平江路历史街区”提炼为“平江路”，把“美豪丽致酒店(西安钟鼓楼回民街店)”提炼为“美豪丽致酒店”），并可附 2–5 字简洁注脚（如“高铁抵达”“入园游览”“下榻休息”）。
    - leg.pill：印在路线图连线上的极简短标（2–12字，如“高铁 · 约1小时”“地铁4号线 · 39分”“6→9号线转613路”“沿河慢步”），严禁出现“待查”“未核”等字眼。
    - leg.summary：把高德零碎的十余条左右转弯合并成 1 句明快流畅的实操指引（如“广济街乘地铁6号线，纺织城换9号线至秦陵西，转临潼602路直达兵马俑；全程约2小时，票价9元，累计步行1.2公里”）。
    - leg.tip：克制实用的一句提醒（如耗时久建议早出、末段步行多、换乘留余量等）；若无特别需要可留空。

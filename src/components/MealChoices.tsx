@@ -14,7 +14,7 @@ export type MealAction = (
 ) => Promise<void>;
 
 function formatDistance(meters: number) {
-  return meters < 1000 ? `直线约 ${meters} 米` : `直线约 ${(meters / 1000).toFixed(1)} 公里`;
+  return meters < 1000 ? `约 ${meters} 米` : `约 ${(meters / 1000).toFixed(1)} 公里`;
 }
 
 export default function MealChoices({
@@ -62,25 +62,86 @@ export default function MealChoices({
     void openExternal(url).catch(() => setError('暂时无法打开，请检查默认浏览器。'));
 
   return (
-    <div className="meal-picks">
-      <button
-        type="button"
-        className="meal-head"
-        aria-expanded={open}
-        disabled={!!busy}
-        onClick={() => (data ? setOpen(!open) : void request())}
-      >
-        <Utensils size={14} />
-        <span>
-          {busy ||
-            (best
-              ? data?.selectedId
-                ? `已选 · ${best.place.name} · 更换餐厅`
-                : `附近精选 · ${best.place.name}${bestPrice ? ` · ¥${bestPrice}/人` : ''}`
-              : outdated ? '原推荐位置不符，重新查找餐厅' : '查找附近餐厅')}
-        </span>
-        {!busy && <ChevronDown size={14} />}
-      </button>
+    <div className={`meal-picks ${best ? 'has-inline-pick' : ''}`}>
+      {best ? (
+        <div className="meal-inline-card">
+          <div className="meal-inline-top">
+            <div className="meal-inline-title">
+              <span className={`meal-badge ${data?.selectedId ? 'is-selected' : 'is-pick'}`}>
+                {data?.selectedId ? '已选' : '推荐'}
+              </span>
+              {!item.title.includes(best.place.name) && <strong>{best.place.name}</strong>}
+              {best.localFood && (
+                <span className="meal-local-pill" title={`线索来源：${best.localFood.source}`}>
+                  {best.localFood.name}
+                </span>
+              )}
+            </div>
+            {bestPrice ? (
+              <span className="meal-price">
+                ¥{bestPrice}<small>/人</small>
+              </span>
+            ) : null}
+          </div>
+
+          <div className="meal-inline-meta">
+            {(best.review?.rating || best.rating) ? (
+              <span className="meal-rating">
+                <Star size={11} /> {best.review?.rating || best.rating}
+              </span>
+            ) : null}
+            {best.cuisine && !/^餐饮服务$/.test(best.cuisine) && <span>{best.cuisine}</span>}
+            <span>{formatDistance(best.meters)}</span>
+            {(best.review?.hours || best.hours) && <span>营业 {best.review?.hours || best.hours}</span>}
+          </div>
+
+          {best.reason && best.reason !== item.description && (
+            <p className="meal-inline-reason">{best.reason}</p>
+          )}
+
+          <div className="meal-inline-actions">
+            <button
+              type="button"
+              className="meal-inline-toggle"
+              aria-expanded={open}
+              disabled={!!busy}
+              onClick={() => (data ? setOpen(!open) : void request())}
+            >
+              <Utensils size={12} />
+              <span>{busy || (open ? '收起备选' : '换一家')}</span>
+              {!busy && <ChevronDown size={13} className={open ? 'is-rotated' : ''} />}
+            </button>
+            <button
+              type="button"
+              className="meal-inline-nav"
+              onClick={() =>
+                visit(
+                  'https://uri.amap.com/marker?position=' +
+                    best.place.longitude +
+                    ',' +
+                    best.place.latitude +
+                    '&name=' +
+                    encodeURIComponent(best.place.name),
+                )
+              }
+            >
+              <MapPin size={12} /> 导航
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="meal-head"
+          aria-expanded={open}
+          disabled={!!busy}
+          onClick={() => (data ? setOpen(!open) : void request())}
+        >
+          <Utensils size={13} />
+          <span>{busy || (outdated ? '原推荐位置不符，重新查找餐厅' : '查找附近口碑餐厅')}</span>
+          {!busy && <ChevronDown size={13} />}
+        </button>
+      )}
 
       {error && <p className="meal-error" role="alert">{error}</p>}
 
@@ -137,11 +198,35 @@ export default function MealChoices({
                       </span>
                     ) : null}
                     {cuisine && !/^餐饮服务$/.test(cuisine) && <span>{cuisine}</span>}
-                    {option.localFood && <span title={option.localFood.source}>地方风味 · {option.localFood.name}</span>}
+                    {option.localFood && (
+                      <span className="meal-local-pill" title={`线索来源：${option.localFood.source}`}>
+                        在地风味 · {option.localFood.name}
+                      </span>
+                    )}
                     <span>{formatDistance(meters)}</span>
                     {displayHours && <span>营业 {displayHours}</span>}
                   </div>
 
+                  {option.publicMenu && (() => {
+                    const extras = [
+                      !displayPrice && option.publicMenu.price ? `人均约 ¥${option.publicMenu.price}` : '',
+                      !displayHours && option.publicMenu.hours ? `营业 ${option.publicMenu.hours}` : '',
+                      ...option.publicMenu.dishes.filter(d => !dishes.includes(d)),
+                    ].filter(Boolean);
+                    if (!extras.length) return null;
+                    return (
+                      <div className="meal-web-ref">
+                        <span>补充风味：{extras.join(' · ')}</span>
+                        <button
+                          type="button"
+                          className="meal-web-ref-link"
+                          onClick={() => visit(option.publicMenu!.url)}
+                        >
+                          查看来源 <ExternalLink size={11} />
+                        </button>
+                      </div>
+                    );
+                  })()}
                   {reason && <p className="meal-reason">{reason}</p>}
 
                   {(dishes.length > 0 || highlights.length > 0) && (

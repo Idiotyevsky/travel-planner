@@ -2,6 +2,8 @@ import {boardClues} from '../core/trip-research';
 import {travelSignal} from '../core/note-strategy';
 import {openStudyNote,type VerifyHandler} from '../core/xhs-research';
 import {queryXiaohongshuPage} from '../core/xiaohongshu';
+import {previewTransport} from '../core/fare-research';
+import {ResearchSession} from '../core/research';
 import {estimateCapacity} from '../core/discovery-capacity';
 import {Capacity,SpotThumb} from './DiscoveryExtras';
 import {visitGroups, discoveryCriteria, discoveryCitiesForDraft, SPOT_CATEGORY_ORDER, landmarkKey, searchAmapSpots, type AmapSpotSuggestion} from '../core/city-discovery-agent';
@@ -226,8 +228,18 @@ export default function CityDiscoveryBoard({
   }, [data.spots, picks]);
 
   const selectedSpots=data.spots.filter(s=>(picks[s.id]||s.defaultPick)==='must'||((picks[s.id]||s.defaultPick)==='maybe'&&wish[s.id]));
+  const [timing,setTiming]=useState<Awaited<ReturnType<typeof previewTransport>>>([]);
+  useEffect(()=>{
+    setTiming([]);
+    if(!settings?.searchEnabled || !draft.origin || draft.origin===draft.destination)return;
+    const ctl=new AbortController();
+    const signal=AbortSignal.any([ctl.signal,AbortSignal.timeout(15000)]);
+    void previewTransport(draft,new ResearchSession(settings,signal,()=>{}),signal)
+      .then(rows=>{if(!signal.aborted)setTiming(rows);}).catch(()=>{ /* retain conservative windows */ });
+    return ()=>ctl.abort();
+  },[draft.origin,draft.destination,draft.startDate,draft.endDate,draft.startTime,draft.endTime,draft.transport,draft.travelers,settings?.searchEnabled]);
   const capacity=estimateCapacity(draft,data.spots.filter(s=>!withdrawn.has(s.name)&&picks[s.id]!=='drop'),
-    selectedSpots.filter(s=>!wish[s.id]),selectedSpots.filter(s=>wish[s.id]),discoveryCitiesForDraft(draft).length||1);
+    selectedSpots.filter(s=>!wish[s.id]),selectedSpots.filter(s=>wish[s.id]),discoveryCitiesForDraft(draft).length||1,timing);
   const range=capacity.min===capacity.max?capacity.max:capacity.min+'–'+capacity.max;
   const groups=new Map<string,DiscoverySpot[]>();
   const clusterGroup=new Map<string,string>();
@@ -331,7 +343,8 @@ export default function CityDiscoveryBoard({
   const locked=busyAction||loadingMore;
   const summary=data.recallSummary;
   const webPages=data.workspace?.pages.filter(p=>p.body)||[];
-  const areas=new Set(selectedSpots.map(s=>s.area));
+  const mustSpots = selectedSpots.filter(s => !wish[s.id]);
+  const wishSpots = selectedSpots.filter(s => wish[s.id]);
   const overlaps=selectedSpots.filter(s=>s.alternativeTo&&selectedSpots.some(p=>p.id!==s.id&&s.alternativeTo!.includes(p.name)));
   async function refine(question:string){
     if(locked)return;
@@ -359,14 +372,14 @@ export default function CityDiscoveryBoard({
       </div>
       <header className="explore-title">
         <h2>{data.headline}</h2>
-        <p>{data.intro}</p>
-        <p className="pick-guide">{capacity.max?'本城建议选 '+range+' 处':'本城时间有限，优先选短时体验'} · 必去优先安排，想去看余量</p>
+        {data.intro && !/初访名片|供挑选|非行程|子点已合并|同类重复|已剔除|筛选过程|合并景区|顾问未完成精选/.test(data.intro) && <p>{data.intro}</p>}
+        <p className="pick-guide">{capacity.max?`本城建议选 ${range} 处`:'本城时间有限，优先选短时体验'}</p>
       </header>
       {data.criteria&&data.criteria!==discoveryCriteria(draft)&&<p role="status">旅行需求已变更。重新调研可更新推荐，已选地点会保留。</p>}
       {summary&&<div className="explore-sources">
         <details><summary>调研来源　高德 {summary.amapCount} 处 · 已读网页 {summary.pagesRead||0} 篇 · 小红书 {summary.xhsCount} 篇</summary>
-          <small>网页搜索结果 {summary.webCount} 条 · 小红书检索 {summary.searches||0} 次</small>
-          {summary.diagnostics&&<details><summary>查看精选过程</summary><small>{summary.diagnostics.join(' · ')}</small></details>}
+          {import.meta.env.DEV && <small>网页搜索结果 {summary.webCount} 条 · 小红书检索 {summary.searches||0} 次</small>}
+          {import.meta.env.DEV && summary.diagnostics&&<details><summary>查看精选过程</summary><small>{summary.diagnostics.join(' · ')}</small></details>}
           {webPages.map(page=><button key={page.url} type="button" onClick={()=>void openExternal(page.url)}>{page.title} ↗</button>)}
           {summary.reviewedNotes?.map(note=><button key={note.url} type="button" onClick={()=>void openStudyNote(note.url).catch(()=>openExternal(note.url))}>
             {note.title} · 正文{note.comments?'及 '+note.comments+' 条评论':''} ↗</button>)}
@@ -392,7 +405,7 @@ export default function CityDiscoveryBoard({
           setShowChoices(!showChoices);boardRef.current?.querySelector('.explore-body')?.scrollIntoView({block:'start'});
         }}>
           <span aria-live="polite">必去 {counts.must} · 想去 {selectedSpots.length-counts.must}
-            {capacity.required>capacity.available?' · 必去偏多':capacity.combined>capacity.available?' · 时间偏紧':''}</span>
+            {!capacity.mustFits?' · 必去偏多':!capacity.allFit?' · 时间偏紧':''}</span>
           <span>{showChoices?'收起选择':'我的选择与下一步'} <ArrowRight size={14}/></span>
         </button>
         <div className="explore-list">
@@ -458,40 +471,79 @@ export default function CityDiscoveryBoard({
           </section>)}
         </div>
         <aside className={'explore-side'+(showChoices?' is-open':'')} aria-label="我的选择">
-          <h3>我的选择 <small>{data.city}</small></h3>
-          {loadingMore&&<div role="status">{progress}<button type="button" className="text-button" onClick={onCancel}>取消</button></div>}
-          {navigate}
-          <div className="explore-side-content">
+          <div className="explore-side-head">
+            <h3>我的选择</h3>
+            <span className="explore-side-city">{data.city}</span>
+          </div>
+          {loadingMore&&<div className="explore-side-status" role="status">{progress}<button type="button" className="text-button" onClick={onCancel}>取消</button></div>}
           <Capacity draft={draft} board={data} capacity={capacity} settings={settings} locked={locked}
             choices={currentSelection()} onAdopt={(action,spots)=>{
               const next={...picks},wanted={...wish};
               for(const s of spots){next[s.id]='maybe';wanted[s.id]=action!=='remove'}
               setPicks(next);setWish(wanted);
             }}/>
-          {selectedSpots.length>0&&<div className="explore-basket">
-            {selectedSpots.map(spot=><div key={spot.id}>
-              <button type="button" onClick={()=>openSpotDrawer(spot)}>{spot.name}</button>
-              <small>{wish[spot.id]?'想去':'必去'}</small>
-              <button type="button" disabled={locked} aria-label={'移除 '+spot.name} onClick={()=>{setWish(p=>({...p,[spot.id]:false}));setPicks(p=>({...p,[spot.id]:'maybe'}))}}><X size={14}/></button>
-            </div>)}
-          </div>}
-          {areas.size>1&&<small>分布在 {areas.size} 个片区，建议按区安排。</small>}
-          {overlaps.map(s=><small key={s.id}>{s.name} · {s.alternativeTo}</small>)}
-          {counts.drop>0&&<details><summary>已排除 {counts.drop} 处</summary>{data.spots.filter(s=>picks[s.id]==='drop').map(s=>
-            <button type="button" className="text-button" disabled={locked} key={s.id} onClick={()=>toggleDrop(s.id,'drop')}>恢复 {s.name}</button>)}</details>}
-          <form className="explore-add" onSubmit={e=>{e.preventDefault();handleAddCustom()}}>
-            <input aria-label="手动添加地点" placeholder="输入地点，加入必去" disabled={locked} value={customName} maxLength={60} onChange={e=>setCustomName(e.target.value)}/>
-            <button aria-label="加入必去" type="submit" disabled={!customName.trim()||locked}><Plus size={18}/></button>
-          </form>
-          {!!suggestions.length&&<div className="atlas-results">{suggestions.map(p=><button disabled={locked} key={p.id} type="button" onClick={()=>handleAddCustom(p)}>{p.name} · {p.district} {p.address}</button>)}</div>}
-          <section className="explore-ask">
-            <h4>问问旅行顾问</h4>
-            <form onSubmit={e=>{e.preventDefault();if(hint.trim())void refine(hint.trim())}}>
-              <textarea aria-label="追问旅行顾问" rows={2} maxLength={300} value={hint} onChange={e=>setHint(e.target.value)} disabled={locked} placeholder="想看海，有哪些地方值得专程去？"/>
-              <button type="submit" disabled={locked||!hint.trim()}>提问 <ArrowRight size={14}/></button>
+          <div className="explore-side-content">
+            {selectedSpots.length > 0 ? (
+              <div className="explore-basket-groups">
+                {mustSpots.length > 0 && (
+                  <div className="explore-basket-group">
+                    <span className="explore-basket-label is-must">必去 · {mustSpots.length}</span>
+                    <div className="explore-chip-list">
+                      {mustSpots.map(spot => (
+                        <span className="explore-chip is-must" key={spot.id}>
+                          <button type="button" className="explore-chip-name" onClick={() => openSpotDrawer(spot)}>{spot.name}</button>
+                          <button type="button" className="explore-chip-del" disabled={locked} aria-label={'移除 '+spot.name} onClick={() => { setWish(p => ({ ...p, [spot.id]: false })); setPicks(p => ({ ...p, [spot.id]: 'maybe' })); }}><X size={12} /></button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {wishSpots.length > 0 && (
+                  <div className="explore-basket-group">
+                    <span className="explore-basket-label is-wish">想去 · {wishSpots.length}</span>
+                    <div className="explore-chip-list">
+                      {wishSpots.map(spot => (
+                        <span className="explore-chip is-wish" key={spot.id}>
+                          <button type="button" className="explore-chip-name" onClick={() => openSpotDrawer(spot)}>{spot.name}</button>
+                          <button type="button" className="explore-chip-del" disabled={locked} aria-label={'移除 '+spot.name} onClick={() => { setWish(p => ({ ...p, [spot.id]: false })); setPicks(p => ({ ...p, [spot.id]: 'maybe' })); }}><X size={12} /></button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="explore-basket-empty">在左侧点选「必去」或「想去」即可加入。</p>
+            )}
+            {overlaps.length > 0 && (
+              <div className="explore-side-notes">
+                {overlaps.map(s => <small key={s.id}>{s.name} · {s.alternativeTo}</small>)}
+              </div>
+            )}
+            {counts.drop > 0 && (
+              <details className="explore-dropped">
+                <summary>已排除 {counts.drop} 处</summary>
+                <div className="explore-dropped-list">
+                  {data.spots.filter(s => picks[s.id] === 'drop').map(s => (
+                    <button type="button" className="text-button" disabled={locked} key={s.id} onClick={() => toggleDrop(s.id, 'drop')}>恢复 {s.name}</button>
+                  ))}
+                </div>
+              </details>
+            )}
+            <form className="explore-add" onSubmit={e => { e.preventDefault(); handleAddCustom(); }}>
+              <input aria-label="手动添加地点" placeholder="输入想去的地点，加入必去…" disabled={locked} value={customName} maxLength={60} onChange={e => setCustomName(e.target.value)} />
+              <button aria-label="加入必去" type="submit" disabled={!customName.trim() || locked}><Plus size={16} /></button>
             </form>
-          </section>
+            {!!suggestions.length && <div className="atlas-results">{suggestions.map(p => <button disabled={locked} key={p.id} type="button" onClick={() => handleAddCustom(p)}>{p.name} · {p.district} {p.address}</button>)}</div>}
+            <details className="explore-ask-fold">
+              <summary>问问旅行顾问</summary>
+              <form className="explore-ask-form" onSubmit={e => { e.preventDefault(); if (hint.trim()) void refine(hint.trim()); }}>
+                <textarea aria-label="追问旅行顾问" rows={2} maxLength={300} value={hint} onChange={e => setHint(e.target.value)} disabled={locked} placeholder="例如：想看海，有哪些地方值得专程去？" />
+                <button type="submit" disabled={locked || !hint.trim()}>提问 <ArrowRight size={13} /></button>
+              </form>
+            </details>
           </div>
+          {navigate}
         </aside>
       </div>
       {/* Right-Side Editorial Spot Detail Drawer */}
@@ -639,7 +691,7 @@ export default function CityDiscoveryBoard({
                     </div>}
                     <div>
                       <dt><Ticket size={12} /> 消费与预约</dt>
-                      <dd>{detail?.costHint || '以现场或官方预约公告为准'}</dd>
+                      <dd>{detail?.costHint || '待查'}</dd>
                     </div>
                     {detail?.address && (
                       <div>
@@ -656,7 +708,7 @@ export default function CityDiscoveryBoard({
                     <div className="spot-digest-col is-praise">
                       <h6><ThumbsUp size={12} /> 推荐理由</h6>
                       <ul>
-                        {(detail?.communityPraise || ['正在核对游客反馈…']).map((line, i) => (
+                        {(detail?.communityPraise || ['正在整理口碑…']).map((line, i) => (
                           <li key={i}>{line}</li>
                         ))}
                       </ul>

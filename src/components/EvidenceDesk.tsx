@@ -23,7 +23,7 @@ export default function EvidenceDesk({trip}:{trip:SavedTrip}) {
  const filtered=items.filter(i=>(category==='all'||i.category===category)&&`${i.title} ${i.detail}`.toLowerCase().includes(query.trim().toLowerCase())), pages=Math.max(1,Math.ceil(filtered.length/8)), current=Math.min(page,pages-1);
  return <div className="evidence-desk"><header className="evidence-intro"><div><h2>参考网页与记录</h2><p>查看这趟旅行查阅过的网页与景点位置。</p></div></header><div className="evidence-tabs" role="group" aria-label="资料查看方式">{[['arrangements','按安排查看'],['pages','全部网页'],...(clues.length?[['community','小红书笔记']]:[]),...(import.meta.env.DEV?[[ 'usage','调用记录' ]]:[])].map(([value,label])=><button key={value} aria-pressed={mode===value} onClick={()=>setMode(value)}>{label}</button>)}</div>
  {mode==='community'?<>
-   <div className="evidence-summary"><span>摘自 <b>{new Set(clues.map(c=>c.url)).size}</b> 篇笔记 · 游客经验仅供参考</span>
+   <div className="evidence-summary"><span>摘自 <b>{new Set(clues.map(c=>c.url)).size}</b> 篇笔记</span>
      <select aria-label="笔记主题" value={topic} onChange={e=>setTopic(e.target.value)}>
        <option value="all">全部主题</option>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
      </select>
@@ -33,7 +33,7 @@ export default function EvidenceDesk({trip}:{trip:SavedTrip}) {
      <small>{[c.city,c.place,labels[c.topic],c.kind,c.stance==='中性'?'':c.stance].filter(Boolean).join(' · ')}</small>
      <p>{c.excerpt}</p>
      {c.topic==='ticket'&&c.place&&trip.research?.some(e=>e.tool==='web_search'&&e.status==='success'&&e.detail.includes(c.city)&&e.detail.includes(c.place)&&/预约|购票|场次/.test(e.detail))&&
-       <small>已检索该地点的预约信息，具体场次以票务依据为准</small>}
+       <small>已查到预约信息</small>}
      <button className="text-button" type="button" onClick={()=>{setNotice('');void openStudyNote(c.url).catch(()=>setNotice('暂时无法打开原帖，请检查小红书连接。'))}}>查看原帖 ↗</button>
    </article>)}
  </>:mode==='usage'?<><div className="evidence-usage-tools"><span>{busy?'正在刷新…':'本行程的模型与接口调用记录'}</span><button className="text-button" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新</button></div>{loadError&&<p role="alert" className="inline-error">{loadError}</p>}<ApiUsagePanel runs={runs}/></>:mode==='pages'?<SourcesExplorer sources={trip.sources}/>:<>

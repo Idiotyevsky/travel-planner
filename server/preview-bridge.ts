@@ -251,6 +251,13 @@ export function previewBridge(bridgeOptions: { directory?: string; offline?: boo
         ...(operation === 'models' ? {} : { body: JSON.stringify(obj) }),
         signal: AbortSignal.timeout(operation === 'models' ? 15000 : 180000),
       };
+    } else if (operation === 'open_meteo') {
+      const {latitude, longitude} = z.object({latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180)}).parse(payload);
+      url = 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({
+        latitude: String(latitude), longitude: String(longitude), timezone:'Asia/Shanghai', forecast_days:'16',
+        daily:'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+      });
+      options = { signal: AbortSignal.timeout(10000) };
     } else {
       if (!amapKey) throw new Error('请先配置高德 Web 服务 Key');
       let path: string, params: Record<string, string>;
@@ -331,7 +338,7 @@ export function previewBridge(bridgeOptions: { directory?: string; offline?: boo
               catch (error) { if (error instanceof TripProjectError) throw new DispatchConflict(error.message, error.code); throw error; }
               if (run.dispatchOwner !== args.dispatchOwner) throw new DispatchConflict('任务已由另一个执行器接续，旧请求没有放行。', 'interrupted');
               if (run.auxiliary?.kind === 'media' && operation !== 'read_page') throw new DispatchConflict('图片补查只能读取已发现的页面。', 'invalid_input');
-              if (run.auxiliary?.kind === 'weather' && !['amap_geocode', 'amap_weather'].includes(operation)) throw new DispatchConflict('天气补查只允许核对城市和短期预报。', 'invalid_input');
+              if (run.auxiliary?.kind === 'weather' && !['amap_geocode', 'amap_weather', 'open_meteo'].includes(operation)) throw new DispatchConflict('天气补查只允许核对城市和出行预报。', 'invalid_input');
               const admitted = admitDispatch(records, id, run.apiRun, operation, args.payload, args.permit, run.dispatchOwner);
               store.dispatches = [...store.dispatches || [], admitted];
               await persist(store);

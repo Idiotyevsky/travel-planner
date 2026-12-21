@@ -40,7 +40,7 @@ export default function BookingPaymentEditor({ record, forecastMinor, onEdit }: 
         if (!basis.trim()) throw new Error('请填写退款或冲减依据。');
         void commit({ action: 'record', id: editing.id, kind: entryKind, amountMinor: value, basis, expectedForecastMinor: editing.forecast });
       } else void commit({ action: 'payment', amountMinor: value, expectedAmountMinor: editing.expected });
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '请核对账目金额。'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '请检查账目金额。'); }
   };
   return <section className="drawer-section payment-editor" aria-label="本机付款和退款账目">
     <h3>付款与退款</h3>

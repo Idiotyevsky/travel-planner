@@ -1,3 +1,5 @@
+import { timeLabel } from '../core/route-load';
+import './route-load.css';
 import type {VerifyHandler,VerifyRequest} from '../core/xhs-research';
 import {combineClues} from '../core/trip-research';
 import {studyDepth} from '../core/note-strategy';
@@ -110,6 +112,8 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
   const [discoveryMoreBusy, setDiscoveryMoreBusy] = useState(false);
   const [discoveryError, setDiscoveryError] = useState('');
   const [skeleton, setSkeleton] = useState<TripSkeleton | null>(null);
+  const [acceptedPressure,setAcceptedPressure]=useState<TripSkeleton|null>(null);
+  const needsDecision=!!skeleton?.review?.some(r=>r.load.issues.length) && acceptedPressure!==skeleton;
   const [stayChoices,setStayChoices]=useState<Record<string,string>>({});
   useEffect(()=>{
     setStayChoices({});
@@ -193,6 +197,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       return;
     }
     if (approvedSkeleton) {
+      if(needsDecision)return;
       const mergedNotes=confirmedNotes(approvedSkeleton,draft,stayChoices);
       if(!mergedNotes){
         setSkeletonError('初稿无法完整写入。请检查日期和必去地点，精简描述，或返回后按已选景点直接生成。');
@@ -261,7 +266,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
     const skip=new AbortController();
     skipStudy.current=skip;
     setDiscoveryMoreBusy(true);setDiscoveryError('');setSkeletonError('');
-    setStudyProgress('正在回看已读资料');
+    setStudyProgress('正在整理已有资料');
     try{
       const next=await generateCityDiscovery(draft,settings,ctl.signal,current,
           msg=>{if(!ctl.signal.aborted)setStudyProgress(msg)},depth,skip.signal,{board:discovery,question,choices:choice},verifyXhs);
@@ -322,11 +327,11 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
     onChange(merged);
     onGenerate(merged);
   };
-  const applySkeletonFeedback = async () => {
-    if (!skeleton || !skeletonFeedback.trim() || !settings || !canUseLlm(settings, 'fast') || skeletonBusy) return;
+  const applySkeletonFeedback = async (feedback=skeletonFeedback) => {
+    if (!skeleton || !feedback.trim() || !settings || !canUseLlm(settings, 'fast') || skeletonBusy) return;
     setSkeletonBusy(true); setSkeletonError('');
     try {
-      const next = await reviseTripSkeleton(skeleton, draft, skeletonFeedback.trim(), settings, new AbortController().signal);
+      const next = await reviseTripSkeleton(skeleton, draft, feedback.trim(), settings, new AbortController().signal);
       setSkeleton(next);
       setSkeletonFeedback('');
     } catch (error) {
@@ -401,9 +406,6 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
               <span className="section-kicker"><Sparkles size={13} aria-hidden /> 路线初稿</span>
               <h3>{skeleton.title}</h3>
               <p>{skeleton.summary}</p>
-              {skeleton.transportPreview?.map(leg => <small key={leg.direction} style={{display:'block'}}>
-                {leg.direction} · {leg.route} · {leg.options.length ? '查到候选班次，正式规划时复核' : leg.timingOnly.length ? '仅有时刻参考，余票待核' : '班次待核，抵离时间可能调整'}
-              </small>)}
             </header>
             <ol className="skeleton-day-list">
               {skeleton.days.map((day, idx) => (
@@ -412,11 +414,19 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
                     <span>第 {idx + 1} 天 · {day.date.slice(5)} · {day.city}</span>
                     <strong>{day.theme}</strong>
                   </div>
-                  <p className="skeleton-day-anchors">{day.highlights.join(' → ')}</p>
+                  {skeleton.review?.[idx] ? <RouteDay review={skeleton.review[idx]}/> :
+                    <p className="skeleton-day-anchors">{day.highlights.join(' → ')}</p>}
                   {day.flavorHint && <small className="skeleton-day-flavor">风味与漫步：{day.flavorHint}</small>}
                 </li>
               ))}
             </ol>
+            {!!skeleton.review?.some(r=>r.load.issues.length) && <div className="route-decision" role="status">
+              <strong>{needsDecision?'部分安排偏紧，必去地点已保留':'已选择保留紧凑安排'}</strong>
+              <p>可以让顾问跨天调整，或返回修改必去。保留全部时，正式规划仍会核对交通和开放时间。</p>
+              <button className="secondary small" disabled={skeletonBusy} onClick={()=>void applySkeletonFeedback('处理逐日超时和休息不足，优先跨日重排必去，其他改为备选。不得删减必去或压缩时长。')}>重新分配</button>
+              <button className="text-button" disabled={skeletonBusy} onClick={()=>discovery?setSkeleton(null):changeStep(1)}>调整必去</button>
+              <button className="text-button" disabled={skeletonBusy} onClick={()=>setAcceptedPressure(needsDecision?skeleton:null)}>{needsDecision?'仍保留全部':'撤销保留'}</button>
+            </div>}
             {nights>0&&settings&&cities.filter(city=>cities.length===1||skeleton.days.slice(0,-1).some(d=>d.city.includes(city.replace(/市$/,'')))).map(city=>
               <SkeletonStay key={city} city={city} board={boards[city]} draft={draft} settings={settings}
                 skeleton={skeleton} disabled={skeletonBusy} single={cities.length===1} value={stayChoices[city]}
@@ -479,7 +489,7 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
           : skeleton ? <>
               {discovery && <button className="secondary" disabled={skeletonBusy} onClick={() => setSkeleton(null)}><ListChecks size={15}/>返回挑景点</button>}
               <button className="secondary" disabled={skeletonBusy} onClick={() => void buildSkeleton()}>{skeletonBusy ? <LoaderCircle size={15} className="spin"/> : <Sparkles size={15}/>}换一版思路</button>
-              <button className="primary" disabled={skeletonBusy} onClick={() => start(skeleton)}>确认初稿并生成完整行程<ArrowRight size={16} aria-hidden/></button>
+              <button className="primary" disabled={skeletonBusy||needsDecision} onClick={() => start(skeleton)}>确认初稿并生成完整行程<ArrowRight size={16} aria-hidden/></button>
             </>
           : discovery ? null
           : <>
@@ -504,5 +514,23 @@ export default function Planner({ step, onStep, draft, onChange, onExtract, onGe
       <button className="studio-preview-row" onClick={() => changeStep(0)}><MapPin size={16} aria-hidden/><span>{routeLabel(draft) || '待填路线'}<small>{dates.length ? `${draft.startDate} 至 ${draft.endDate} · ${dates.length} 天` : '待选日期'}</small></span><ChevronRight size={15} aria-hidden/></button>
       <button className="studio-preview-row" onClick={() => advance(1)}><span>{draft.travelers || '—'} 人<small>{total > 0 ? `总预算 ${formatMoney(total)}` : '预算待填'}</small></span><ChevronRight size={15} aria-hidden/></button>
     </aside></div>
+  </div>;
+}
+
+function RouteDay({review}:{review:NonNullable<TripSkeleton['review']>[number]}){
+  const {activities,load,suggest}=review;
+  const active=activities.filter(a=>a.kind!=='备选');
+  const options=activities.filter(a=>a.kind==='备选');
+  return <div className="route-load">
+    <p className={load.issues.length?'tight':''}>
+      {load.total?'游览 '+timeLabel(load.visit)+' · 转场 '+timeLabel(load.transfer)+' / 可用 '+timeLabel(load.limit):'接驳与休息'}
+      {load.uncertain?' · 交通待核':''}
+    </p>
+    {active.map((a,i)=><div className="route-stop" key={i}>
+      <span>{a.period}</span><strong>{a.name}</strong>
+      {a.kind==='游览' && <span>约 {timeLabel(a.minutes)}</span>}
+    </div>)}
+    {load.issues.length>0 && <p className="tight">{load.issues.join(' · ')}{suggest?'。可考虑把「'+suggest+'」改为想去。':''}</p>}
+    {options.map((a,i)=><p key={i}>备选 · {a.name}（{timeLabel(a.minutes)}）{a.reason}</p>)}
   </div>;
 }

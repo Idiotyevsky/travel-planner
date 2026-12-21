@@ -1,4 +1,3 @@
-import { reviewSuggestions, displaySummary, reviewChanges, reviewStatus, showReviewCheck } from './plan-review';
 import bookletCss from './booklet.css?raw';
 import bookletStylesheet from './booklet.css?url';
 import { buildDeterministicRouteGuide, extractDirectionSteps, formatDistance, shortStopLabel } from './route-guide';
@@ -188,6 +187,54 @@ function renderDaySchematicSvg(trip: SavedTrip, dayIndex: number, guide: DayRout
   </svg>`;
 }
 
+const DEFENSIVE_BUDGET_PATTERN = /程序统一预留|未发生的机动支出|不代表实际消费|不会被替换|未选定或缺少估算|团购未抵扣|按门店人均参考估算|参考区间|规划估算|指定日期票价|仅计必去|不含讲解|不含临时打车|尚无完整估算|仍需核查|不重复计入|待核|待查|待补价|以官方|以实际为准/;
+
+function cleanBookletNote(text: string): string {
+  return text
+    .replace(/[（(][^（）()]{0,48}(?:待核|待查|待补价|未查价|暂缺|参考价|不含|以官方|以实际为准)[^（）()]{0,48}[）)]/g, '')
+    .replace(/[；;，,。.]?\s*(?:不含|未含|团购未抵扣|程序统一预留|未发生的机动支出|其他酒店只作备选|其他城市的住宿不会被替换|指定日期[^；;。.]*仍需核查)[^；;。.]*[。.]?/g, '')
+    .replace(/[；;，,、\s]*(?:价格|票价|房价|费用|班次|时刻|余票)?(?:暂缺|待核对|待核实|待核|待查|待补价|尚待确认)[。.]?/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[；;，,。.\s]+|[；;，,\s]+$/g, '')
+    .trim();
+}
+
+/** Calm, reader-friendly budget line description for both the travel booklet and in-app budget view. */
+export function calmBudgetNote(
+  row: TravelPlan['budget'][number],
+  trip: SavedTrip,
+  selectedHotelName?: string,
+  totalNights?: number,
+): string {
+  const cat = row.category || '';
+  const raw = (row.note || '').trim();
+  const nights = totalNights ?? Math.max(0, nightsBetween(trip.draft.startDate, trip.draft.endDate) || trip.plan.stay.nights || Math.max(0, trip.plan.days.length - 1));
+  if (/机动|应急|备用/.test(cat)) return '旅途小开销与应急备用';
+  if (/住宿|酒店/.test(cat)) {
+    const stayName = selectedHotelName || trip.plan.stay.area;
+    if (stayName) return `${stayName}${nights > 0 ? ` · ${nights} 晚` : ''}`;
+    return nights > 0 ? `${nights} 晚住宿安排` : '行程住宿安排';
+  }
+  if (/往返|大交通|城际/.test(cat)) {
+    if (!raw || DEFENSIVE_BUDGET_PATTERN.test(raw)) {
+      return `${routeLabel(trip.draft)} · ${trip.draft.transport || '往返交通'}`;
+    }
+  }
+  if (/餐饮|美食/.test(cat)) {
+    if (!raw || DEFENSIVE_BUDGET_PATTERN.test(raw)) return '正餐与当地风味小吃';
+  }
+  if (/景区|门票|体验/.test(cat)) {
+    if (!raw || DEFENSIVE_BUDGET_PATTERN.test(raw)) return '行程内主要景点门票';
+  }
+  if (/市内交通|短途/.test(cat)) {
+    if (!raw || DEFENSIVE_BUDGET_PATTERN.test(raw)) return '市内地铁、公交与短途接驳';
+  }
+  const cleaned = cleanBookletNote(raw);
+  return cleaned || '行程预计消费';
+}
+
+const DEFENSIVE_TIP_PATTERN = /(?:价格|票价|房价|班次|余票|时刻|路线耗时)(?:待核|待查|待确认|暂未获取)|以官方购票页为准|未查到实时价格|未能读取网页/;
+
 /** Generate a museum-grade Mediterranean editorial A4 travel monograph (HTML + print-to-PDF). */
 export function tripBookletHtml(trip: SavedTrip, options: BookletOptions = {}): string {
   // srcdoc inherits the desktop CSP. Load the packaged stylesheet there,
@@ -198,7 +245,7 @@ export function tripBookletHtml(trip: SavedTrip, options: BookletOptions = {}): 
   const timeline = buildPreTripTimeline(trip, trip.checks);
   const hotels = discoverWorkspaceHotels(trip);
   const selectedHotel = hotels.find(h => h.selected);
-  const money = (value: number | null | undefined) => (value == null ? '待核' : `¥${Math.round(value).toLocaleString('zh-CN')}`);
+  const money = (value: number | null | undefined) => (value == null ? '—' : `¥${Math.round(value).toLocaleString('zh-CN')}`);
   const sameYear = draft.startDate.slice(0, 4) === draft.endDate.slice(0, 4);
   const totalNights = Math.max(0, nightsBetween(draft.startDate, draft.endDate) || plan.stay.nights || Math.max(0, plan.days.length - 1));
   const perPerson = !budget.unknownCosts && budget.hasKnownAmount && draft.travelers > 1 ? Math.round(budget.amount / draft.travelers) : null;
@@ -234,18 +281,18 @@ export function tripBookletHtml(trip: SavedTrip, options: BookletOptions = {}): 
     </a>`;
   }).join('');
 
-  // Budget ledger rows (accurate formatting — no misleading trailing '+' on known totals)
+  // Budget ledger rows — clean monograph presentation without audit jargon
   const budgetRowsHtml = plan.budget.map(row => {
     const known = budgetKnownAmount(row);
-    const hasMissing = row.amount == null && (Boolean(row.unpricedItems?.length) || known === 0);
     const amtText = row.amount != null
       ? money(row.amount)
       : known > 0
-        ? `${money(known)}${hasMissing ? '+' : ''}`
-        : '待核';
+        ? money(known)
+        : '按实计';
+    const noteText = calmBudgetNote(row, trip, selectedHotel?.name, totalNights);
     return `<tr>
       <td class="td-cat">${esc(row.category)}</td>
-      <td class="td-note">${esc(row.note)}</td>
+      <td class="td-note">${esc(noteText)}</td>
       <td class="td-amt">${esc(amtText)}</td>
     </tr>`;
   }).join('');
@@ -260,8 +307,8 @@ export function tripBookletHtml(trip: SavedTrip, options: BookletOptions = {}): 
       <tbody>${budgetRowsHtml}</tbody>
       <tfoot>
         <tr>
-          <td colspan="2" class="tf-label">${budget.unknownCosts ? '已估部分 · 尚有 ' + budget.unknownCosts + ' 项待补价' : '全程预计合计'}</td>
-          <td class="tf-total">${budget.hasKnownAmount ? money(budget.amount) : '待估算'}</td>
+          <td colspan="2" class="tf-label">全程预计</td>
+          <td class="tf-total">${budget.hasKnownAmount ? money(budget.amount) : '—'}</td>
         </tr>
       </tfoot>
     </table>
@@ -361,13 +408,12 @@ export function tripBookletHtml(trip: SavedTrip, options: BookletOptions = {}): 
     </section>`;
   }).join('');
 
-  // Pre-trip actionable checklist — EXCLUDE passive travel tips (rendered separately as clean editorial notes!)
+  // Pre-trip actionable checklist — only concrete bookings & reservations (packing & notes have their own dedicated sections below)
   const actionableItems = [
-    ...timeline.now.map(item => ({ ...item, stage: '现在就订' })),
-    ...timeline.weekBefore.map(item => ({ ...item, stage: '提前 1–2 周' })),
-    ...timeline.eve.filter(item => item.detail !== '旅途贴士').map(item => ({ ...item, stage: '临行前' })),
+    ...timeline.now.filter(item => item.kind === 'booking').map(item => ({ ...item, stage: '行前预订' })),
+    ...timeline.weekBefore.filter(item => item.kind === 'booking').map(item => ({ ...item, stage: '提前预约' })),
   ];
-  const travelTips = plan.tips.filter(t => t.trim());
+  const travelTips = plan.tips.map(t => t.trim()).filter(t => t && !DEFENSIVE_TIP_PATTERN.test(t));
   const hasPrepContent = actionableItems.length > 0 || plan.packing.length > 0 || travelTips.length > 0;
 
   const prepHtml = includePrep && hasPrepContent ? `<section class="sheet prep-sheet" id="prep">
@@ -426,7 +472,7 @@ export function tripBookletHtml(trip: SavedTrip, options: BookletOptions = {}): 
 
     <footer class="colophon">
       <span class="colophon-line"></span>
-      <p>拾途 · 便携行旅折页 · 票价与实时班次请以官方购票页为准</p>
+      <p>拾途 · Soulway · 便携行旅折页</p>
     </footer>
   </section>` : '';
 
@@ -456,9 +502,10 @@ ${standalone ? `<div class="screen-bar">
   <section class="sheet cover-sheet" id="cover">
     <div class="masthead-bar">
       <span class="brand-lockup">
-        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <circle cx="10" cy="7" r="3.2" fill="#C2613B"/>
-          <path d="M2.5 13.5C5 11.6 7.5 11.6 10 13.5C12.5 15.4 15 15.4 17.5 13.5" stroke="#1F6091" stroke-width="1.9" stroke-linecap="round"/>
+        <svg width="16" height="16" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="15" fill="#173D5C"/>
+          <circle cx="32" cy="40" r="8" fill="#D97248"/>
+          <path d="M19.5 49.5V29a12.5 12.5 0 0 1 25 0v20.5Z" stroke="#FAF5EC" stroke-width="4"/>
         </svg>
         <span>拾途 · 便携行旅折页</span>
       </span>
@@ -470,11 +517,7 @@ ${standalone ? `<div class="screen-bar">
       <p class="cover-subtitle">
         ${esc(routeLabel(draft))} · <em>${esc(formatCnDate(draft.startDate, true))} – ${esc(formatCnDate(draft.endDate, !sameYear))}</em> · ${draft.travelers} 人同行
       </p>
-      ${trip.planReview ? '<aside class="cover-review"><strong>'+esc(reviewStatus(trip))+'</strong>'+
-        [...reviewChanges(trip).slice(0,2),...(reviewSuggestions(trip).length?reviewSuggestions(trip).map(line=>'待确认建议 · '+line):
-          trip.checks.filter(showReviewCheck).sort((a,b)=>Number(b.severity==='error')-Number(a.severity==='error')).slice(0,2).map(c=>c.message))]
-          .map(line=>'<p>'+esc(line)+'</p>').join('')+'</aside>' : ''}
-      ${plan.summary ? `<p class="cover-lede">${esc(displaySummary(plan))}</p>` : ''}
+      ${plan.summary ? `<p class="cover-lede">${esc(plan.summary)}</p>` : ''}
     </div>
 
     <div class="facts-ledger">
@@ -494,9 +537,9 @@ ${standalone ? `<div class="screen-bar">
         <small>${esc(staySub)}</small>
       </div>
       <div class="fact-cell is-budget">
-        <span>${budget.unknownCosts ? '已估部分' : '全程预计'}</span>
-        <strong>${budget.hasKnownAmount ? money(budget.amount) : '待估算'}</strong>
-        <small>${perPerson ? `人均约 ${money(perPerson)}` : `${draft.travelers} 人参考`}</small>
+        <span>预计花费</span>
+        <strong>${budget.hasKnownAmount ? money(budget.amount) : '—'}</strong>
+        <small>${perPerson ? `人均约 ${money(perPerson)}` : `${draft.travelers} 人全程`}</small>
       </div>
     </div>
 
@@ -512,7 +555,7 @@ ${standalone ? `<div class="screen-bar">
 
     ${!prepHtml ? `<footer class="colophon">
       <span class="colophon-line"></span>
-      <p>拾途 · 便携行旅折页 · 票价与实时班次请以官方购票页为准</p>
+      <p>拾途 · Soulway · 便携行旅折页</p>
     </footer>` : ''}
   </section>
 

@@ -36,13 +36,18 @@
 
   if (phase === 'check') {
     const profileLink = all('a[href*="/user/profile/"]').find(el => {
-      const box = el.closest('nav,aside,.side-bar,.sidebar,.header,.channel-list,.user');
+      const box = el.closest('nav,aside,.side-bar,.sidebar,.header,.channel-list,.user,.side-nav');
       return Boolean(box) && !/登录/.test(text(el));
     });
+    const sideUser = all('.side-bar .user, .sidebar .user, nav .user, [class*="side-bar"] [class*="user"]').find(el =>
+      Boolean(el.querySelector('img')) && /我/.test(text(el)) && !/登录/.test(text(el))
+    );
     const loginBtn = all('button,a').find(el => /^(?:登录|立即登录|登录\s*\/\s*注册)$/.test(text(el)));
-    if (profileLink && !loginBtn) return status('signed_in');
-    if (loginBtn || all('.login-container,.login-modal,input[placeholder*="手机号"]').length > 0) return status('signed_out');
-    return status('unknown');
+    const loginModal = all('.login-container,.login-modal,[class*="login-modal"],input[placeholder*="手机号"]').length > 0;
+    let checkStatus = 'unknown';
+    if ((profileLink || sideUser) && !loginBtn && !loginModal) checkStatus = 'signed_in';
+    else if (loginBtn || loginModal) checkStatus = 'signed_out';
+    return { status: checkStatus, ready: document.readyState };
   }
 
   const parseLikes = raw => {

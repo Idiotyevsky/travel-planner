@@ -190,7 +190,7 @@ export class BudgetController {
     row.items = base ? [...(base.quantity > 0 ? [{ ...base, label: `${booking.title} / ${option.name}`, basis: (option.priceType === 'estimate' ? option.detail || '规划房费估算，未作为实际报价确认' : '采用已读取页面参考价，指定入住日价格可能变化').slice(0, 1500) }] : []), ...extras] : [];
     row.quoteChecks = ['指定入住日期、房型、人数和退改条件的实际报价与房量'];
     const expectationNote = this.nightlyExpectation === undefined ? '' : `住宿预期¥${this.nightlyExpectation}/间/晚。${total !== null && total > this.nightlyExpectation * this.strategy.rooms * this.strategy.nights + .005 ? `含附加费的参考合计比住宿预期多¥${Math.round((total - this.nightlyExpectation * this.strategy.rooms * this.strategy.nights) * 100) / 100}，保留真实候选供取舍；原预期不变。` : ''}`;
-    row.note = `当前选择：${booking.title} / ${option.name}；${option.priceBasis === 'bed_night' ? `${this.units.intercity}床位` : `${this.strategy.rooms}间`}×${this.strategy.nights}晚${base && extras.length ? '，另含'+extras.map(item => `${item.label}¥${item.unitPrice}×${item.quantity}`).join('、') : ''}，${total === null ? '尚无完整估算依据' : `预计合计¥${total}`}。${expectationNote}${option.priceType === 'page' ? '采用网页参考价，指定日期和房型的实际报价仍需核查。' : total === null ? '取得合理估算依据后补充金额。' : '房费估算已计入全程，指定日期实际报价仍需核查。'}其他酒店只作备选，不重复计入。`;
+    row.note = `当前选择：${booking.title} / ${option.name}；${option.priceBasis === 'bed_night' ? `${this.units.intercity}床位` : `${this.strategy.rooms}间`}×${this.strategy.nights}晚${base && extras.length ? '，另含'+extras.map(item => `${item.label}¥${item.unitPrice}×${item.quantity}`).join('、') : ''}，${total === null ? '待补充金额' : `预计合计¥${total}`}。${expectationNote}`;
     plan.stay.nightlyBudget = option.priceBasis === 'room_night' ? option.price : null;
     plan.stay.area = option.comparison?.area || booking.title;
     plan.stay.reason = `采用${booking.title} / ${option.name}。${decision.reason}`;
@@ -200,7 +200,7 @@ export class BudgetController {
   private applySegmentLedger(plan: Overview) {
     const ledger = segmentLodgingLedger(plan, this.draft);
     plan.budget = plan.budget.filter(row => budgetCategory(row.category) !== 'lodging');
-    plan.budget.push({ category: '住宿', ...ledger, quoteChecks: ['分别核查各入住日期段的房型、人数与退改条件'], note: '按各住宿日期段的实际酒店累计；未选定或缺少估算的日期段单列，其他城市的住宿不会被替换。' });
+    plan.budget.push({ category: '住宿', ...ledger, quoteChecks: ['分别核查各入住日期段的房型、人数与退改条件'], note: '按行程各段住宿安排累计' });
     plan.stay.nightlyBudget = null;
     return ledger.amount === null ? { accepted: false, reason: '部分住宿日期段仍缺少明确选择或估算，已有分段费用保留。' } : this.evaluate('lodging', ledger.amount, '各日期段住宿合计', true);
   }
@@ -224,7 +224,7 @@ export class BudgetController {
   normalizeCosts(plan: Overview) {
     plan.budget = plan.budget.map(row => budgetRowSchema.parse(row));
     plan.budget = plan.budget.filter(row => !/机动|应急|备用金|缓冲/.test(row.category));
-    plan.budget.push({ category: '机动预留', amount: this.strategy.buffer, note: '程序统一预留，不重复计入其他分类。未发生的机动支出不代表实际消费。' });
+    plan.budget.push({ category: '机动预留', amount: this.strategy.buffer, note: '旅途临时小开销与应急备用' });
   }
 
   useStayNights(plan: Pick<TravelPlan, 'stay'> & Partial<Pick<TravelPlan, 'days' | 'bookings'>>) {

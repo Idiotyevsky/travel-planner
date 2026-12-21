@@ -5,7 +5,7 @@ import { Type } from 'typebox';
 import { z } from 'zod';
 import { createShituPiAgent } from './pi-runtime';
 import { canUseLlm, resolveLlmEndpoint } from './providers';
-import { editorialVoicePrompt } from './editorial-voice';
+import { buildEditorialVoicePrompt } from './editorial-voice';
 import { cleanTravelProse, sanitizePlanProse } from './editorial-polish';
 import { discoverWorkspaceHotels } from './hotel-workspace';
 import { tripBudgetOverview } from './trip-budget';
@@ -362,7 +362,7 @@ export async function runTravelAdvisorTurn(options: {
 2. **旅行咨询问答**（调用 answer_travel_question）：当用户在问风味美食、穿衣、避坑、雨天备选、是否绕路、预算拆解等问题时，给出凝练清雅、接地气的回答，不改动行程。
 3. **轻量局部改稿**（调用 apply_scoped_itinerary_edit）：当用户明确要求修改某一天、增删/替换某项活动、放轻松节奏或补充贴士时，只返回被修改日期的完整对象，绝不碰其他天，绝不删除已预订项目（bookedIds）。
 
-${editorialVoicePrompt}
+${buildEditorialVoicePrompt(settings.editorialStyle, settings.editorialStyleNote)}
 
 严格规则：
 - 仅在用户明确要求修改行程时才调用 apply_scoped_itinerary_edit；单纯咨询或问建议时调用 answer_travel_question。

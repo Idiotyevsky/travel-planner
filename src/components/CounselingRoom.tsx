@@ -1,8 +1,9 @@
+import { ChatText } from './counseling/ChatText';
 import { MemoryControl } from './TravelPreferences';
 import { applyPreferences, preferenceHints, learnPreferences, changePreference } from '../core/travel-preferences';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUp, BookOpen, Plus, Trash2, X, LoaderCircle } from 'lucide-react';
-import { COUNSELING_STYLES, getCounselingStyle, runCounselingTurn } from '../core/destination-advisor';
+import { COUNSELING_STYLES, runCounselingTurn } from '../core/destination-advisor';
 import {
   loadFootprints,
   recordRecentRecommendations,
@@ -17,7 +18,6 @@ import {
   addMemoryTrait,
   createNewCounselSession,
   deleteCounselSession,
-  hasProfileInfo,
   memoryMode,
   type MemoryChange,
   loadCounselSessions,
@@ -30,12 +30,12 @@ import {
   type CounselSession,
   type DestinationProposal,
 } from '../core/traveler-memory';
-import { emptyDraft, type Settings, type TripDraft } from '../core/types';
-import { Gallery, Welcome, localIdeas, sceneName } from './counseling/Scenes';
+import { emptyDraft, type SavedTrip, type Settings, type TripDraft } from '../core/types';
+import { Gallery, photo, sceneFor, localIdeas, sceneName } from './counseling/Scenes';
 import { Ideas } from './counseling/Ideas';
 import { Review } from './counseling/Review';
 
-type View = 'welcome' | 'chat' | 'gallery' | 'ideas' | 'review';
+type View = 'chat' | 'gallery' | 'ideas' | 'review';
 const savedKey = 'shitu:counsel-saved:v1';
 function bookmarks() {
   try {
@@ -47,25 +47,27 @@ function bookmarks() {
 
 export default function CounselingRoom({
   settings,
+  trips=[],
   base,
   onApply,
   onOpenSettings,
   switching,
 }: {
   settings: Settings;
+  trips?:SavedTrip[];
   base?: TripDraft;
   onApply: (draft: TripDraft) => void;
   onOpenSettings: () => void;
   switching: boolean;
 }) {
-  const [view, show] = useState<View>('welcome');
+  const [view, show] = useState<View>('chat');
   const [memory, setMemory] = useState(loadTravelerMemory);
   const [footprints, setFootprints] = useState<FootprintsStore>(loadFootprints);
   const [sessionRejected, setSessionRejected] = useState<string[]>([]);
   const [sessions, setSessions] = useState(loadCounselSessions);
   const [session, setSession] = useState(() => createNewCounselSession(memory.preferredStyle));
   const [temporary, setTemporary] = useState(false);
-  const [direct, setDirect] = useState(false);
+
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -83,7 +85,13 @@ export default function CounselingRoom({
   const pending = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const connected = canUseLlm(settings, 'fast');
-  const style = getCounselingStyle(session.style);
+  const [partial,stream]=useState('');
+  const [status,report]=useState('');
+  const [focus,inspect]=useState<DestinationProposal>();
+  const [copied,markCopied]=useState('');
+  const editor=useRef<HTMLTextAreaElement>(null);
+  const archive=useRef<HTMLElement>(null);
+  const [editing,edit]=useState(false);
   const home = !enabled ? '' : memory.profile.homeCity;
   const from = session.intent?.origin || base?.origin || home;
   useEffect(() => () => pending.current?.abort(), []);
@@ -116,29 +124,10 @@ export default function CounselingRoom({
       end.current?.scrollIntoView({ block: 'nearest' });
       setUnread(false);
     } else if (session.messages.at(-1)?.role === 'assistant') setUnread(true);
-  }, [session.messages, view]);
-
-  // Personalize opening greeting when entering a fresh chat with a filled profile (React 19 StrictMode safe).
-  useEffect(() => {
-    if (
-      view !== 'chat' ||
-      !connected ||
-      !enabled ||
-      direct ||
-      session.messages.length > 0 ||
-      !hasProfileInfo(memory)
-    ) {
-      return;
-    }
-    void respond(session, false);
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, session.id, connected, temporary, direct]);
+  }, [session.messages, view,partial,busy]);
 
   function stop() {
+    stream('');report('');
     pending.current?.abort();
     pending.current = null;
     setBusy(false);
@@ -146,9 +135,10 @@ export default function CounselingRoom({
   }
   function reset(next: CounselSession, mode: View, privateChat = false) {
     stop();
+    inspect(undefined);edit(false);
     returnToIdea.current = null;
     setUnread(false);
-    setDirect(false);
+
     setInput('');
     setGalleryPage(0);
     setPicks([]);
@@ -162,33 +152,31 @@ export default function CounselingRoom({
     show(mode);
     drawer.current?.close();
   }
-  function start(mode: 'chat' | 'gallery' | 'discover', privateChat = false) {
-    const fresh = createNewCounselSession(memory.preferredStyle);
-    reset(fresh, mode === 'discover' ? 'chat' : mode, privateChat);
-    if (mode === 'discover') {
-      if (!connected) {
-        const latestFp = loadFootprints();
-        const picked = localIdeas([], 0, latestFp, []);
-        setItems(picked);
-        setFootprints(saveFootprints(recordRecentRecommendations(latestFp, picked.map((p) => p.city))));
-        show('ideas');
-      } else setDirect(true);
-    }
+  function start(mode: 'chat' | 'gallery', privateChat = false) {
+    reset(createNewCounselSession(memory.preferredStyle), mode, privateChat);
   }
   function persist(next: CounselSession) {
     setSession(next);
     if (!temporary) setSessions((prev) => upsertCounselSession(prev, next));
   }
-  async function respond(current: CounselSession, autoOpenIdeas = false) {
+  async function respond(current: CounselSession, regenerate = false) {
     if (!connected || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
+    stream('');report('正在想…');
     setBusy(true);
     setError('');
     try {
       const latestFootprints = loadFootprints();
       const response = await runCounselingTurn({
         history: current.messages,
+        focus,
+        allowLearning:enabled&&!regenerate,
+        onText:text=>{if(!controller.signal.aborted)stream(text);},
+        onStatus:text=>{if(!controller.signal.aborted){stream('');report(text);}},
+        tripHistory:enabled?trips.filter(t=>t.kind==='ai').slice(0,40).map(t=>({
+          title:t.plan.title,destination:t.draft.destination,date:t.draft.startDate,
+        })):undefined,
         existingInsights: current.insights,
         intent: current.intent,
         memory: !enabled
@@ -199,7 +187,7 @@ export default function CounselingRoom({
               profile: { homeCity: '', identity: '', usualCompanion: '', bio: '' },
             }
           : memory,
-        footprints: temporary ? undefined : latestFootprints,
+        footprints: !enabled ? undefined : latestFootprints,
         sessionRejected,
         style: current.style,
         settings,
@@ -214,7 +202,7 @@ export default function CounselingRoom({
         last?.role === 'user' ? last.content : '',
         response.longTermTraits,
         current.id,
-        temporary || !enabled || memoryMode(latest) !== memoryMode(memory),
+        regenerate || temporary || !enabled || memoryMode(latest) !== memoryMode(memory),
       );
       if (latest !== learned.memory) {
         const updated = saveTravelerMemory(learned.memory);
@@ -259,14 +247,14 @@ export default function CounselingRoom({
             ),
           );
         }
-        if (autoOpenIdeas && followChat.current) show('ideas');
+
       }
     } catch {
       if (!controller.signal.aborted) setError('回复失败，请检查模型连接或重试。');
     } finally {
       if (pending.current === controller) {
         pending.current = null;
-        setBusy(false);
+        stream('');report('');setBusy(false);
       }
     }
   }
@@ -317,29 +305,32 @@ export default function CounselingRoom({
       );
     });
   }
-  function sendInput(recommend = direct) {
+  function sendInput(recommend = false) {
     const words = input.trim();
-    send(recommend ? [words, '请直接推荐几个地方。'].filter(Boolean).join(' ') : words, false, recommend);
+    send(recommend ? [words, '请直接推荐几个地方。'].filter(Boolean).join(' ') : words);
   }
-  function send(text: string, keepInput = false, autoOpenIdeas = false) {
+  function send(text: string, keepInput = false) {
     if (!connected || pending.current || !text.trim()) return;
     const now = new Date().toISOString();
+    const history=editing?session.messages.slice(0,session.messages.map(m=>m.role).lastIndexOf('user')):session.messages;
     const next: CounselSession = {
       ...session,
+      ...(editing?{intent:undefined,insights:[]}:{}),
       updatedAt: now,
       gentlePrompts: [],
-      title: session.messages.length ? session.title : '旅行对话 · ' + new Date().toLocaleDateString(),
+      title: history.length ? session.title : text.trim().slice(0,26),
       messages: [
-        ...session.messages,
+        ...history,
         { id: crypto.randomUUID(), createdAt: now, role: 'user', content: text.trim() },
       ],
     };
     followChat.current = true;
     persist(next);
-    setDirect(false);
+
     if (!keepInput) setInput('');
     show('chat');
-    void respond(next, autoOpenIdeas);
+    edit(false);
+    void respond(next);
   }
   function toggle(item: DestinationProposal) {
     const res = toggleWantFootprint(loadFootprints(), item.city, item.region);
@@ -368,7 +359,7 @@ export default function CounselingRoom({
       setOffset(offset + 1);
       setItems(fresh);
     } else {
-      send(`${item.city}我已经去过了，请帮我换一个还没去过的地方。`, true, true);
+      send(`${item.city}我已经去过了，请帮我换一个还没去过的地方。`, true);
     }
   }
   function swapOneIdea(item: DestinationProposal) {
@@ -381,64 +372,49 @@ export default function CounselingRoom({
       setItems(fresh);
       setFootprints(saveFootprints(recordRecentRecommendations(loadFootprints(), fresh.map((p) => p.city))));
     } else {
-      send(`${item.city}先不考虑，请帮我换一个别的地方。`, true, true);
+      send(`${item.city}先不考虑，请帮我换一个别的地方。`, true);
     }
   }
   function erase() {
-    if (removeId === session.id) reset(createNewCounselSession(memory.preferredStyle), 'welcome');
+    if (removeId === session.id) reset(createNewCounselSession(memory.preferredStyle), 'chat');
     setSessions(deleteCounselSession(sessions, removeId));
     if (forget)
       setMemory(saveTravelerMemory({ ...memory, traits: memory.traits.filter((t) => t.sessionId !== removeId) }));
     remove('');
     alsoForget(false);
   }
-  const back: View = view === 'review' ? 'ideas' : view === 'gallery' || view === 'ideas' ? 'chat' : 'welcome';
+  const back: View = view === 'review' ? 'ideas' : 'chat';
   const openArchive = () => {
     remove('');
     alsoForget(false);
     drawer.current?.showModal();
+    drawer.current?.querySelector('.counsel-drawer-body')?.scrollTo(0,0);
   };
   return (
     <div className="cr">
       <header className="cr-bar">
-        {view !== 'welcome' && (
-          <button
-            onClick={() => {
-              if (back === 'welcome') reset(createNewCounselSession(memory.preferredStyle), 'welcome');
-              else {
-                stop();
-                show(back);
-              }
-            }}
-          >
-            <ArrowLeft />
-            {back === 'welcome' ? '心旅室' : back === 'ideas' ? '返回推荐' : '继续聊聊'}
-          </button>
-        )}
-        {temporary && <small>临时对话 · 不存档</small>}
+        {view==='chat' ? <button onClick={()=>{openArchive();archive.current?.scrollIntoView();}}>
+          <BookOpen size={17}/> 历史对话
+        </button> : <button onClick={()=>{stop();show(back);}}><ArrowLeft/>{back==='ideas'?'返回推荐':'继续聊聊'}</button>}
+        {temporary && <button onClick={()=>start('chat')}>临时对话 · 退出</button>}
         <div className="cr-row">
-          {view !== 'welcome' && (
-            <button onClick={() => start('chat', temporary)}>
+          <button onClick={() => start('chat', temporary)}>
               <Plus />
               新对话
             </button>
-          )}
           <button onClick={openArchive}>
             <BookOpen />
             我的档案
           </button>
         </div>
       </header>
-      {view === 'welcome' && !memory.mode && memory.remember !== false && (
+      {view === 'chat' && !session.messages.length && !temporary && !memory.mode && memory.remember !== false && (
         <details className="pref-strip">
           <summary>记住你的旅行偏好？ · 当前为每次询问</summary>
           <MemoryControl memory={memory} change={setMemory} />
         </details>
       )}
       {view === 'ideas' && memoryFeedback(session.messages.at(-1)?.changes)}
-      {view === 'welcome' && (
-        <Welcome recent={sessions[0]} resume={() => reset(sessions[0], 'chat')} start={(mode) => start(mode)} />
-      )}
       {view === 'gallery' && (
         <Gallery
           page={galleryPage}
@@ -448,7 +424,7 @@ export default function CounselingRoom({
           skip={() => show('chat')}
           next={() => {
             if (connected)
-              send('我向往' + picks.map(sceneName).join('、') + '。请推荐几个合适的地方。', true, true);
+              send('我向往' + picks.map(sceneName).join('、') + '。', true);
             else {
               const latestFp = loadFootprints();
               const picked = localIdeas(picks, 0, latestFp, sessionRejected);
@@ -480,7 +456,7 @@ export default function CounselingRoom({
             onMarkVisited={markVisitedIdea}
             onSwapOne={swapOneIdea}
             feedback={(s) => {
-              if (connected) send(s, true, true);
+              if (connected) send(s, true);
               else {
                 const nextOffset = offset + 3;
                 const latestFp = loadFootprints();
@@ -493,7 +469,6 @@ export default function CounselingRoom({
             askAbout={(p) => {
               send(
                 `我对「${p.city}」有点心动，能再多跟我聊聊它的真实体验、节奏和可能需要注意的地方吗？`,
-                false,
                 false,
               );
             }}
@@ -518,13 +493,15 @@ export default function CounselingRoom({
         />
       )}
       {view === 'chat' && (
-        <section className="counsel-room">
+        <section className={'counsel-room cr-chat'+(focus?' cr-focused':'')+(session.messages.length?'':' cr-empty')}>
           <div className="counsel-canvas">
             <div className="counsel-stream" aria-live="polite">
               {!session.messages.length && (
                 <div className="cr-opening">
-                  <span className="cr-eyebrow">心旅室 · {style.name}</span>
-                  <h1>{connected ? (direct ? '想找个怎样的地方？' : style.openingHint) : '先看看风景吧。'}</h1>
+                  <img className="cr-horizon" src={photo(15)} alt=""/>
+                  <h1>最近，想聊点什么？</h1>
+                  {connected && <p>聊聊生活，或者一起想想下一趟去哪。</p>}
+                  {connected && !temporary && sessions[0] && <button className="cr-resume" onClick={()=>reset(sessions[0],'chat')}>继续上次 · {sessions[0].title} →</button>}
                   {!connected && (
                     <>
                       <p>连接模型后就能聊天。也可以直接浏览本地精选。</p>
@@ -540,26 +517,28 @@ export default function CounselingRoom({
               )}
               {session.messages.map((msg) => (
                 <div key={msg.id} className={'counsel-turn role-' + msg.role}>
-                  <div className={msg.role === 'user' ? 'counsel-user-letter' : 'cr-reply'}>{msg.content}</div>
+                  {msg.role==='user'?<div className="counsel-user-letter">{msg.content}</div>:<ChatText text={msg.content}/>}
                   {memoryFeedback(msg.changes)}
-                  {!!msg.proposals?.length && (
-                    <button
-                      disabled={busy}
-                      className="cr-chat-proposals"
-                      onClick={() => {
-                        setItems(msg.proposals!);
-                        show('ideas');
-                      }}
-                    >
-                      {msg.proposals.map((p) => p.city).join(' · ')} — 查看详细提案对比 →
-                    </button>
-                  )}
+                  {!!msg.proposals?.length && <>
+                    <div className="cr-places">{msg.proposals.map((p,i)=>
+                      <button key={p.city+i} aria-pressed={p.city===focus?.city} onClick={()=>{setItems(msg.proposals!);inspect(p);}}>
+                        <img src={photo(sceneFor(p))} alt=""/><strong>{p.city}</strong><span>{p.tagline}</span>
+                      </button>)}</div>
+                    <button className="cr-link" disabled={busy} onClick={()=>{setItems(msg.proposals!);show('ideas');}}>查看完整提案 →</button>
+                  </>}
+                  {!busy && <div className="cr-row cr-actions">
+                    <button onClick={async()=>{try{await navigator.clipboard.writeText(msg.content);markCopied(msg.id);}catch{setError('复制失败，请选中文字复制。');}}}>{copied===msg.id?'已复制':'复制'}</button>
+                    {msg.role==='user' && msg===session.messages[session.messages.map(m=>m.role).lastIndexOf('user')] && <button onClick={()=>{edit(true);setInput(msg.content);editor.current?.focus();}}>编辑</button>}
+                    {msg.role==='assistant' && msg===session.messages.at(-1) && session.messages.at(-2)?.role==='user' &&
+                      <button disabled={!connected||editing} onClick={()=>void respond({...session,messages:session.messages.slice(0,-1)},true)}>重新回答</button>}
+                  </div>}
                 </div>
               ))}
+              {busy && partial && <ChatText text={partial}/>}
               {busy && (
                 <div role="status" className="cr-row">
                   <LoaderCircle className="spin" size={16} />
-                  正在想…<button onClick={stop}>停止</button>
+                  {partial?'正在回复…':status}<button onClick={stop}>停止</button>
                 </div>
               )}
               {error && session.messages.at(-1)?.role !== 'user' && <p role="alert">{error}</p>}
@@ -574,6 +553,8 @@ export default function CounselingRoom({
               <div ref={end} />
             </div>
             <footer className="counsel-composer">
+              {editing && <small>发送后将替换上一轮对话 <button onClick={()=>{edit(false);setInput('');}}>取消编辑</button></small>}
+              {focus && <small>正在聊 · {focus.city} <button onClick={()=>inspect(undefined)}>结束</button></small>}
               {unread && (
                 <button
                   className="cr-latest"
@@ -586,7 +567,7 @@ export default function CounselingRoom({
                   查看新回复 ↓
                 </button>
               )}
-              {!busy && !input && (
+              {!busy && !input && !session.messages.length && (
                 <div className="cr-row">
                   {session.gentlePrompts.map((p) => (
                     <button key={p} onClick={() => send(p)}>
@@ -603,10 +584,10 @@ export default function CounselingRoom({
                     sendInput();
                   }}
                 >
-                  <textarea
+                  <textarea ref={editor}
                     rows={2}
-                    maxLength={800}
-                    placeholder={direct ? '比如，南京出发，周末两天，想去看海。' : '想到什么，就说什么。'}
+                    maxLength={12000}
+                    placeholder={focus?'继续聊聊'+focus.city+'…':'想到什么，就说什么。'}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -618,7 +599,7 @@ export default function CounselingRoom({
                   />
                   <button
                     className="primary small"
-                    disabled={busy || (!direct && !input.trim())}
+                    disabled={busy || !input.trim()}
                     aria-label="发送"
                   >
                     <ArrowUp size={18} />
@@ -626,6 +607,7 @@ export default function CounselingRoom({
                 </form>
               )}
               <div className="cr-row">
+                {!session.messages.length && connected && <button onClick={()=>{setInput('这个周末，我想');editor.current?.focus();}}>周末去哪</button>}
                 <button disabled={busy} onClick={() => show('gallery')}>
                   看看风景
                 </button>
@@ -645,11 +627,22 @@ export default function CounselingRoom({
               </div>
               {connected && (
                 <small>
-                  {!enabled ? '仅将本次对话发送给所选模型。' : '对话、个人档案和启用的偏好会发送给所选模型。'}
+                  {!enabled ? '仅将本次对话发送给所选模型。' : '可参考档案、偏好和足迹，按需查阅旅行计划。'}
                 </small>
               )}
             </footer>
           </div>
+          {focus && <aside className="cr-place-panel" aria-label="目的地详情">
+            <button aria-label="关闭详情" onClick={()=>inspect(undefined)}><X size={18}/></button>
+            <img src={photo(sceneFor(focus))} alt="旅行意象"/>
+            <small>{focus.region} · 意象配图</small><h2>{focus.city}</h2>
+            <p>{focus.soulNote}</p>
+            {[focus.highlights?.join(' · '),focus.seasonFit,focus.transitHint,focus.budgetHint,focus.daySketch].map((v,i)=>v&&<p key={i}>{v}</p>)}
+            <p>留意 · {focus.honestCaveat}</p>
+            <div className="cr-row"><button onClick={()=>toggle(focus)}>{saved.some(s=>s.city===focus.city)?'已收藏':'想去'}</button>
+            <button disabled={busy} onClick={()=>{markVisitedIdea(focus);inspect(undefined);}}>去过</button>
+            <button className="primary" disabled={busy} onClick={()=>{select(focus);show('review');}}>开始规划</button></div>
+          </aside>}
         </section>
       )}
       {view !== 'chat' && error && <p role="alert">{error}</p>}
@@ -780,7 +773,7 @@ export default function CounselingRoom({
                 ))}
               </section>
             )}
-            <section>
+            <section ref={archive}>
               <h3>历史对话</h3>
               {!sessions.length && <p>还没有保存的对话。</p>}
               {sessions.map((s) => (

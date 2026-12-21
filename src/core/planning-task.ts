@@ -21,6 +21,7 @@ import { prepareDining } from './dining';
 import { planDianping } from './dining-agent';
 import { collectTripWeather } from './weather-task';
 import { generateTripRouteGuides } from './route-guide-agent';
+import { canUseLlm } from './providers';
 
 export function restorePlanningWork(run: PlanningRun) {
   if (!run.result || run.resultPhase === 'mapping') return;
@@ -105,7 +106,7 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
           delete run.placeInvestigation;
         }
         await checkpointRun(runtime);
-      }, { fitFlexibleVisits: false, compareInitialChoices: false, repairDates: previous ? changedScheduleDates(previous, trip) : undefined, adjustmentBase: previous,
+      }, { fitFlexibleVisits: !previous && run.reviewV2?.mode==='assisted', compareInitialChoices: false, repairDates: previous ? changedScheduleDates(previous, trip) : undefined, adjustmentBase: previous,
         investigateAmbiguous: Boolean(run.placeInvestigation),
         placeInvestigationSaved: run.placeInvestigationSaved, places: { resume: run.placeInvestigation, checkpoint: async value => { run.placeInvestigation = value; await checkpointRun(runtime); } },
       });
@@ -176,8 +177,8 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
       trip=revalidateTrip(structuredClone(trip));
       run.result=structuredClone(trip);
       await checkpointRun(runtime);
-      if (settings.hasAmapKey && settings.hasKey && Object.keys(trip.directions || {}).length > 0) {
-        progress({ text: '读取高德路径并生成路线示意', detail: '提炼换乘线路、步行量与方位为直观动线图解', phase: 'checking' });
+      if (canUseLlm(settings, 'fast') && trip.plan.days.length > 0) {
+        progress({ text: '生成每日路线图解', detail: '提炼动线、站名与换乘指引', phase: 'checking' });
         trip = { ...trip, routeGuides: await generateTripRouteGuides(trip, settings, signal, session) };
         run.result = structuredClone(trip);
         await checkpointRun(runtime);
@@ -186,7 +187,7 @@ export async function executePlanningTask({ runtime, requirements, settings, sig
     const remaining = planningWorkRemaining(run, trip);
     const rejected = trip.lastAdjustment?.disposition === 'rejected';
     if (verificationInput) {
-      const failure = trip.checks.find(check => check.severity === 'error');
+      const failure = trip.checks.find(check => check.severity === 'error' || check.code==='rail_unresolved' || check.code==='route_time_conflict');
       const reasons = [remaining.overview ? '总览仍待生成' : '', remaining.dates.length ? `${remaining.dates.join('、')}日程仍待核对` : '',
         rejected ? '调整未通过提交检查' : '', failure?.message].filter(Boolean);
       const finalInput=planningFingerprint({rule:'verify-trip-v2',specVersion:run.specVersion,draft:trip.draft,plan:reviewHash(trip),checks:trip.checks});

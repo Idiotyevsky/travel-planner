@@ -17,9 +17,9 @@ it('分开计算必去和想去，预留远郊接驳',()=>{
   expect(estimateCapacity({...draft,pace:'relaxed'},pool,[],[]).max).toBeLessThan(res.max);
   expect(estimateCapacity(draft,pool,[],[],2).available).toBeLessThan(res.available/2);
 });
-it('联游片区只合并接驳，分别保留游览时间',()=>{
+it('同片区也要给每个地点预留转场，避免多选虚低',()=>{
   const a={...spot,cluster:'老城'},b={...spot,id:'b',cluster:'老城'};
-  expect(estimateCapacity(draft,pool,[a],[b]).combined).toBe(3.5);
+  expect(estimateCapacity(draft,pool,[a],[b]).combined).toBe(4);
   expect(estimateCapacity(draft,pool,[a],[{...b,cluster:'新城'}]).combined).toBe(4);
 });
 it('固定日、重叠时段和首尾时间均只扣除一次',()=>{
@@ -45,4 +45,14 @@ it('仅主动选择写入住宿，返回改选不带入旧初稿或清除手写�
 });
 it('一日游不传住宿建议',()=>{
   expect(confirmedNotes({...route,days:route.days.slice(0,1)},{...draft,endDate:draft.startDate},{泉州:'西街'})).not.toContain('西街');
+});
+
+
+it('首日晚抵、末日早走时不能把两个交通日算成完整游览日',()=>{
+  const capacity=estimateCapacity({...draft,pace:'relaxed'},pool,[],[],1,[
+    {direction:'去程',options:[],timingOnly:['G1442 11:46 → 23:41 仅供估时']},
+    {direction:'返程',options:['G705 10:23 → 18:29'],timingOnly:[]},
+  ]);
+  expect(capacity.available).toBe(6);
+  expect(capacity.hasTiming).toBe(true);
 });

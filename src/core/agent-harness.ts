@@ -731,6 +731,7 @@ export async function runToolAgent(options: {
  * of Pi's event-driven `Agent` runtime.
  */
 export async function runPiToolLoop(options: {
+  onCounselText?:(text:string)=>void;
   settings: Settings;
   slot?: LlmSlot;
   signal: AbortSignal;
@@ -777,6 +778,7 @@ export async function runPiToolLoop(options: {
     systemPrompt: options.systemPrompt,
     tools: options.tools,
     streamConfig: {
+      onCounselText: options.onCounselText,
       slot: options.slot || 'primary',
       session: options.session,
       stage: options.stage || 'pi-agent',

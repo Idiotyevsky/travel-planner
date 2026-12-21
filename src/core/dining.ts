@@ -269,8 +269,13 @@ export function rankRestaurants(
       const localFood=matchDish && {name:matchDish.name,source:matchDish.source};
       const ratingScore = rating ? (rating - 3.8) * 18 : 0;
       const distanceScore = 22 * Math.max(0, 1 - (meters + detour) / 2800);
-      const shortMeal = time(item.end) - time(item.start) <= 35;
-      const score =
+      const minutes = time(item.end) - time(item.start);
+      const shortMeal = minutes <= 45;
+      const slow = /火锅|串串|烤肉|自助餐|烧烤/.test(detail) && !/快餐|冒菜|小火锅/.test(detail);
+      // Allow time to walk in from the anchor and actually eat.
+      if (minutes > 0 && (slow ? 55 : 12) + Math.ceil(meters / 70) > minutes) return [];
+      const soloPenalty = draft.travelers === 1 && slow && !/单人|一人食/.test(detail) ? 18 : 0;
+      const score = -soloPenalty +
         (isFastFoodType ? -12 : isSitDown ? 14 : 0) +
         communityAffinity(community,place.name) + (matchDish ? 8 : 0) +
         distanceScore - (shortMeal ? Math.min(32, meters / 20) : 0) +
@@ -303,7 +308,7 @@ export function rankRestaurants(
 // A street or station is a search centre, never the restaurant itself.
 function mealAreas(text: string, city: string) {
   const names = splitLocationNames(text).flatMap(part => part.split(/[、，,]|或/))
-    .map(part => part.trim().replace(/(?:外沿街小店|外沿街|候车区|候车厅|周边|附近|一带|外围|景区外|商圈|片区|沿线|就近|站内|小?餐饮区|街区|(?:早餐|午餐|晚餐)?小馆|酒店|周围)+$/u, '').trim())
+    .map(part => part.trim().replace(/(?:外沿街小店|外沿街|候车区|候车厅|(?:周边|附近|旁|周围)(?:的)?(?:街巷|街道|小巷|沿街|街区|小店|餐馆|餐厅)|周边|附近|一带|外围|景区外|商圈|片区|沿线|就近|站内|小?餐饮区|街区|(?:早餐|午餐|晚餐)?小馆|酒店|周围)+$/u, '').trim())
     .filter(name => validPlaceName(name) && name.replace(/市$/, '') !== city.replace(/市$/, '') &&
       !/^(?:住宿|饭店|餐饮|早餐|午餐|晚餐|待定|待选|就近|当地|站内|市中心)$/.test(name));
   return [...new Set(names)];
@@ -313,8 +318,8 @@ function routeNeighbour(trip: SavedTrip, items: Meal[], city: string, before: bo
   for (const item of items) {
     if (item.category === 'meal') break;
     const transport = item.category === 'transport';
-    const parts = transport ? splitLocationNames(item.location,true) : [item.location];
-    const name = before ? parts.at(-1) : parts[0];
+    const parts = transport ? splitLocationNames(item.location,true) : item.location.split(/及|、/);
+    const name = before && transport ? parts.at(-1) : parts[0];
     if (name && (!transport || parts.length > 1)) {
       const place = resolvePlace(name,trip.sources,trip.placeLookups,undefined,city);
       if (place && place.precision !== 'city') return place;
@@ -389,7 +394,9 @@ export async function findDining(
   collectPois(baseResult);
 
   // Second targeted recall for authentic local regional cuisine when budget allows
-  const flavorKw = specialties[0]?.name || (item.start < '10:00' ? '早餐' : cityFlavorKeyword(city));
+  const quick = time(item.end)-time(item.start)<=45;
+  const flavorKw = quick ? (item.start<'10:00'?'早餐':'小吃快餐') :
+    specialties[0]?.name || (item.start < '10:00' ? '早餐' : cityFlavorKeyword(city));
   if (flavorKw && session.availableServices() > Math.max(2,remaining-1)) {
     try {
       const localResult = await session.request(
@@ -511,7 +518,7 @@ function priceMeal(trip: SavedTrip, day: string, item: Meal, option: Dining['opt
   item.costId = line.costId;
   item.cost = Math.round(unitPrice * trip.draft.travelers * 100) / 100;
   row.amount = expenseTotal(row.items!);
-  row.note = '已选餐厅按门店人均参考估算，团购未抵扣，其余餐次保留预算。';
+  row.note = '已选餐厅人均与其余餐次预算';
   const allocation = trip.plan.budgetStrategy?.allocations.find((a) => a.category === 'food');
   if (allocation) {
     allocation.selected = row.amount;

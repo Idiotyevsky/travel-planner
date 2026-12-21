@@ -8,7 +8,7 @@ import { toolFailure } from './tool-result';
 
 const providerIdentitySchema = z.object({
   id: z.string().min(1),
-  operation: z.enum(['chat', 'search', 'read_page', 'amap_poi', 'amap_nearby', 'amap_geocode', 'amap_weather', 'amap_route', 'amap_route_detail']),
+  operation: z.enum(['chat', 'search', 'read_page', 'amap_poi', 'amap_nearby', 'amap_geocode', 'amap_weather', 'open_meteo', 'amap_route', 'amap_route_detail']),
   stage: z.string().min(1).max(160),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 });

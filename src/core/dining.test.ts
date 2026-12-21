@@ -289,3 +289,15 @@ it('uses a single grounded Pi submission for an unlisted city and rejects made-u
     expect(loop).toHaveBeenCalledTimes(1);
   } finally {loop.mockRestore();}
 });
+
+
+it('短午餐不推荐整桌火锅或过远餐厅，支持公园周边街巷定位',async()=>{
+  const {trip,meal,anchor,date}=sample();
+  const quick={...meal,end:'12:40',location:'湖滨周边街巷'};
+  trip.plan.days[0].items=[quick];
+  const options=rankRestaurants({pois:[poi('a','热辣火锅'),poi('b','本地小馆')]},anchor,undefined,quick,trip.draft,80);
+  expect(options.map(o=>o.place.id)).toEqual(['b']);
+  const request=vi.fn(async(op:string)=>({pois:op==='amap_poi'?[poi('base','湖滨')]:[poi('b','本地小馆')]}));
+  const result=await findDining(trip,date,0,{request,availableServices:()=>6,observationTime:()=>undefined} as unknown as ApiSession,new AbortController().signal);
+  expect(result.anchor).toBe('湖滨');
+});

@@ -5,13 +5,13 @@ import { bridge, desktop } from '../platform/bridge';
 import { runPiToolLoop } from './agent-harness';
 import { budgetCategory } from './budget-category';
 import { cleanTravelProse } from './editorial-polish';
-import { canChooseMeal, cityFlavorKeyword, diningKey, distinctDining, mealChoices, mealHours, rankRestaurants, selectDining, type Meal } from './dining';
+import { canChooseMeal, diningKey, distinctDining, mealChoices, mealHours, selectDining, type Meal } from './dining';
+import { enoughInformation, supplementMeal } from './meal-evidence';
 import { balanceDining, diningContext } from './dining-variety';
 import { dietRequirements, termsFor } from './meal-diet';
 import { confirmedActivities, matchesConfirmedActivity } from './fixed-events';
 import { directionKey, fetchDirection } from './directions';
 import { mapSummary, plannedDirections } from './map-plan';
-import { distanceMeters } from './place-context';
 import { canUseLlm } from './providers';
 import { revalidateTrip } from './trip-validation';
 import {
@@ -28,22 +28,38 @@ type Option = Dining['options'][number];
 type Lookup = (city: string, name: string, signal: AbortSignal) => Promise<unknown>;
 type Deal = NonNullable<DianpingEvidence['deals']>[number];
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const key = 'shitu.dianping.auto';
+// Require fresh opt-in to the reduced access policy. Never retry on a timer.
+const key = 'shitu.dianping.limited';
+const recent = key+'.recent';
+const changed = 'shitu-dianping-change';
 export function autoDianping() {
-  try {
-    return desktop && localStorage.getItem(key) !== 'off';
-  } catch {
-    return false;
+  try { return desktop && localStorage.getItem(key)==='on'; } catch { return false; }
+}
+export function setAutoDianping(enabled:boolean) {
+  localStorage.setItem(key,enabled?'on':'off');
+  window.dispatchEvent(new Event(changed));
+}
+export function observeDianping(change:()=>void) {
+  window.addEventListener(changed,change);
+  return ()=>window.removeEventListener(changed,change);
+}
+export function reserveDianpingLookup(storage:Pick<Storage,'getItem'|'setItem'>,now:number) {
+  const times:unknown=JSON.parse(storage.getItem(recent)||'[]');
+  if(!Array.isArray(times)) return false;
+  const active=times.filter(t=>typeof t==='number' && now-t<30*60*1000);
+  if(active.length>=2) return false;
+  storage.setItem(recent,JSON.stringify([...active,now]));
+  return true;
+}
+const lookupForRun = (runId?:string,action='plan'):Lookup => async(city,name,signal)=>{
+  signal.throwIfAborted();
+  if(!autoDianping() || !reserveDianpingLookup(localStorage,Date.now())) return {status:'paused'};
+  const value=await bridge('dianping_page',{action,city,name,runId},signal);
+  if(value && typeof value==='object' && 'status' in value && ['restricted','takeover'].includes(String(value.status))) {
+    setAutoDianping(false);
   }
-}
-export function setAutoDianping(enabled: boolean) {
-  localStorage.setItem(key, enabled ? 'on' : 'off');
-}
-const lookupPage: Lookup = (city, name, signal) => bridge('dianping_page', { action: 'plan', city, name }, signal);
-const lookupForRun = (runId: string): Lookup => (city, name, signal) =>
-  bridge('dianping_page', { action: 'plan', city, name, runId }, signal);
-const discoverPage = (city: string, keyword: string, signal: AbortSignal) =>
-  bridge('dianping_page', { action: 'discover', city, name: keyword }, signal);
+  return value;
+};
 const round = (n: number) => Math.round(n * 100) / 100;
 
 function covers(title: string, travelers: number) {
@@ -227,8 +243,12 @@ export async function curateDiningOptions(
   signal: AbortSignal,
   session?: ApiSession,
   context?: {date:string;before?:string;after?:string;mealPlan:string[]},
+  investigation?: {lookup?:Lookup;area?:Lookup;report:(text:string)=>void},
 ): Promise<Dining> {
+  const report=investigation?.report || (()=>{});
   if (!settings || !canUseLlm(settings, 'fast') || data.options.length < 2 || (session&&session.researchModels()<1)) {
+    if(settings?.searchEnabled && session) data=await supplementMeal(data,item,city,draft,session,signal,report);
+    data={...data,options:[...data.options].sort((a,b)=>Number(enoughInformation(b,item))-Number(enoughInformation(a,item)))};
     return { ...data, options: data.options.slice(0, 3) };
   }
 
@@ -241,11 +261,12 @@ export async function curateDiningOptions(
     .filter(Boolean)
     .join('；');
 
-  const compactCandidates = data.options.slice(0, 6).map((o) => ({
+  const compactCandidates = () => data.options.slice(0, 6).map((o) => ({
     id: o.place.id,
     name: o.place.name,
     cuisine: o.cuisine || '',
     localSpecialty: o.localFood?.name,
+    publicReference:o.publicMenu, address:o.place.address,
     straightLineMeters: o.meters,
     hours: o.review?.hours || o.hours,
     hoursMatch: mealHours(o.review?.hours || '',item.start,item.end) ?? (o.hoursMatch || undefined),
@@ -259,6 +280,74 @@ export async function curateDiningOptions(
     dealNote: o.dealNote,
   }));
 
+  const sources:string[]=[];
+  if(settings.searchEnabled && session && session.availableServices()>2) sources.push('web');
+  if(investigation?.area) sources.push('area');
+  if(investigation?.lookup) sources.push('detail');
+  const rounds=Math.min(4,session?.researchModels()??1);
+  const investigate=rounds>1 && sources.length>0 && !data.options.some(o=>enoughInformation(o,item));
+  const params=Type.Object({source:Type.String({description:sources.join(' / ')}),id:Type.String({description:'候选分店 id'})});
+  const attempted=new Set<string>();
+  const investigateTool:AgentTool<typeof params>={
+    name:'investigate_meal',label:'补查餐厅',description:'按缺口选来源。web 公开资料，area 点评片区列表，detail 点评单店。只使用可用来源。',parameters:params,
+    execute:async(_id,{source,id})=>{
+      signal.throwIfAborted();
+      const o=byId.get(id);
+      const key=source==='area'?source:source+id;
+      if(!o || !sources.includes(source) || attempted.has(key) || data.options.some(c=>enoughInformation(c,item)))
+        return {content:[{type:'text',text:'无需重复查询，请根据现有信息提交。'}],details:{}};
+      attempted.add(key);
+      if(source==='web' && session){
+        const result=await supplementMeal({...data,options:[o]},item,city,draft,session,signal,report);
+        byId.set(id,result.options[0]);
+      } else {
+        const list=source==='area';
+        report(list?'核对片区点评列表 · '+data.anchor:'核对重点分店 · '+o.place.name);
+        try {
+          const raw=await (list?investigation!.area!:investigation!.lookup!)(city,list?data.anchor+' 美食':o.place.name,signal);
+          signal.throwIfAborted();
+          const status=(raw as {status?:string})?.status;
+          if(!status || ['restricted','takeover','paused'].includes(status)){
+            sources.splice(0,sources.length,...sources.filter(v=>v==='web'));
+            data={...data,reviewNote:'点评不可用，沿用地图与公开资料'};
+          } else {
+            const rows=list && status==='discovered' ? z.array(z.record(z.unknown())).catch([]).parse((raw as {items:unknown}).items)
+              .map(r=>({...r,status:'listed'})) : [raw];
+            for(const row of rows){
+              const parsed=dianpingEvidenceSchema.safeParse(row);
+              if(!parsed.success)continue;
+              const r=parsed.data;
+              const cityStem=normalize(city.replace(/市$/,''));
+              const splitName=(label:string)=>{
+                const parts=label.normalize('NFKC').split(/[（(]/);
+                const brand=normalize(parts[0]||'');
+                const branch=normalize((parts[1]||'').replace(/[）)]$/,'')).replace(new RegExp('^'+cityStem),'').replace(/(?:总店|分店|旗舰店|直营店|店)$/,'');
+                return {brand,branch};
+              };
+              const target=splitName(r.label);
+              const matches=data.options.filter(c=>{
+                if(normalize(c.place.name)===normalize(r.label)) return true;
+                if(!list) return false;
+                const cand=splitName(c.place.name);
+                if(cand.brand.length<2 || cand.brand!==target.brand) return false;
+                // Standalone shop with matching brand on both sides, or same brand + overlapping branch stem.
+                if(!cand.branch && !target.branch) return true;
+                return cand.branch.length>=2 && target.branch.length>=2 &&
+                  (cand.branch.includes(target.branch) || target.branch.includes(cand.branch));
+              });
+              if(matches.length!==1 || (!list && matches[0].place.id!==id))continue;
+              const candidate=matches[0];
+              const evidence=new Map([[candidate.place.id,{...r,checkedAt:new Date().toISOString()}]]);
+              const updated=rankWithReviews({...data,options:[candidate]},evidence,draft,item,context?.date||'',(item.cost||0)/draft.travelers,new Set());
+              byId.set(candidate.place.id,updated.options[0]);
+            }
+          }
+        } catch {signal.throwIfAborted();sources.splice(0,sources.length,...sources.filter(v=>v==='web'));}
+      }
+      data={...data,options:data.options.map(c=>byId.get(c.place.id)!)};
+      return {content:[{type:'text',text:JSON.stringify({sources,candidates:compactCandidates()})}],details:{source}};
+    }
+  };
   let accepted: z.infer<typeof curatedPicksSchema> | undefined;
   const submitTool: AgentTool<typeof submitDiningPicksParams> = {
     name: 'submit_dining_picks',
@@ -282,12 +371,14 @@ export async function curateDiningOptions(
       signal,
       session, stage: 'dining-curation',
       title: '精选附近好店',
-      maxRounds: 1,
-      maxCalls: 1,
+      maxRounds: investigate?rounds:1,
+      maxCalls: investigate?rounds-1:1,
       maxTokens: 900,
-      maxElapsedMs: 12000,
+      maxElapsedMs: investigate?48000:12000,
       essential: false,
-      forceToolName: 'submit_dining_picks',
+      forceToolName: investigate?undefined:'submit_dining_picks',
+      finishAfter: investigate?{rounds:rounds-1,tool:'submit_dining_picks',only:true}:undefined,
+      needsSubmission:()=>!accepted,
       systemPrompt: `你是「拾途」的在地美食顾问。请从提供的真实候选餐厅里，为旅行者的这一餐挑出最多 3 家（第 1 家为首选，后 2 家风格尽量互补，如在地老字号 vs 安静小馆 vs 风味小吃）。
 原则：
 1. 只能从给定候选的 id 中挑选，绝对不编造任何店名、菜品或价格。
@@ -296,16 +387,16 @@ export async function curateDiningOptions(
 4. 每条 reason 写 1 句凝练有食欲的汉语（14–42字），点出菜品特色或顺路氛围，严禁出现“高德”“参考价”“数据”等机械词。
 5. localSpecialty 是地方攻略与店名或菜品标签匹配的线索，同等条件下优先。不能据此承诺在售或价格。
 6. 结合 mealPlan 里的已选餐厅和其他餐次暂荐，优先错开连续粉面、火锅等主食与吃法，兼顾菜系和口味。尊重指定餐厅、偏好和忌口，勿为换口味绕远或明显加价。
-仅调用 submit_dining_picks。`,
+资料够用就直接 submit_dining_picks。否则自主选择可用来源 investigate_meal。普通餐优先公开资料，多家缺信息用片区列表，仅重点正餐需要核对团购时查看单店。不要凑次数。公开摘要仅供参考，不作为营业、价格或套餐确认。`,
       userPrompt: JSON.stringify({
         city,
         anchor: data.anchor, context,
         mealSlot, start:item.start, end:item.end, mealBudget:item.cost,
         travelers: draft.travelers,
         foodPrefs: foodPrefs || '偏好地道在地风味',
-        candidates: compactCandidates,
+        sources:investigate?sources:[], candidates: compactCandidates(),
       }),
-      tools: [submitTool],
+      tools: investigate?[investigateTool,submitTool]:[submitTool],
     });
   } catch {
     signal.throwIfAborted();
@@ -334,96 +425,6 @@ export async function curateDiningOptions(
   return { ...data, options: curated.slice(0, 3) };
 }
 
-/**
- * Optional Dianping neighborhood discovery: when logged in to Dianping on desktop,
- * search Dianping for top-rated local spots near the anchor and resolve coordinates via Amap
- * so truly beloved local restaurants enter the candidate pool before ranking.
- */
-async function enrichWithDianpingDiscovery(
-  city: string, item: Meal, draft: TripDraft,
-  data: Dining,
-  session: ApiSession | undefined,
-  signal: AbortSignal,
-): Promise<Dining> {
-  if (!autoDianping() || !session || session.availableServices() < 2) return data;
-  const anchorPlace = data.anchorPlace;
-  if (!anchorPlace) return data;
-  const flavorKw = cityFlavorKeyword(city) || '必吃 美食';
-  const areaShort = data.anchor.replace(/[（(][^）)]*[）)]/g, '').slice(0, 12);
-  const query = `${areaShort} ${flavorKw}`.trim();
-
-  try {
-    const raw = await discoverPage(city, query, signal);
-    signal.throwIfAborted();
-    const parsed = z
-      .object({
-        status: z.string(),
-        items: z
-          .array(
-            z.object({
-              label: z.string(),
-              shopPath: z.string(),
-              price: z.number().nullable().optional(),
-              reviews: z.number().nullable().optional(),
-              rating: z.number().nullable().optional(),
-              dishes: z.array(z.string()).optional(),
-            }),
-          )
-          .optional(),
-      })
-      .safeParse(raw);
-    if (!parsed.success || parsed.data.status !== 'discovered' || !parsed.data.items?.length) return data;
-
-    const existingNames = new Set(data.options.map((o) => normalize(o.place.name.split(/[（(]/)[0])));
-    const topDiscovered = parsed.data.items
-      .filter((item) => (item.reviews || 0) >= 80 && (!item.rating || item.rating >= 4.2))
-      .sort((a, b) => (b.rating || 4.3) * Math.log10(10 + (b.reviews || 0)) - (a.rating || 4.3) * Math.log10(10 + (a.reviews || 0)))
-      .slice(0, 2);
-
-    const added: Option[] = [];
-    for (const shop of topDiscovered) {
-      if (signal.aborted || session.availableServices() < 1) break;
-      const brandKey = normalize(shop.label.split(/[（(]/)[0]);
-      if (existingNames.has(brandKey)) continue;
-      const poiRaw = await session
-        .request('amap_poi', { city, keywords: shop.label, extensions: 'all' }, signal, { stage: 'dining' })
-        .catch(() => null);
-      if (!poiRaw) continue;
-      const hit = rankRestaurants(poiRaw,anchorPlace,undefined,item,draft,0,[],20)
-        .find(o => normalize(o.place.name) === normalize(shop.label))?.place;
-      if (!hit) continue;
-      existingNames.add(brandKey);
-      const meters = Math.round(distanceMeters(anchorPlace, hit));
-      added.push({
-        place: hit,
-        baseScore: 76 + ((shop.rating || 4.5) - 4.0) * 20 - Math.min(18, meters / 120),
-        tags: shop.dishes || [],
-        meters,
-        price: shop.price ?? null,
-        rating: shop.rating ?? null,
-        hours: '',
-        hoursMatch: false,
-        cuisine: flavorKw,
-        review: {
-          status: 'listed',
-          label: shop.label,
-          shopPath: shop.shopPath,
-          price: shop.price ?? null,
-          rating: shop.rating ?? null,
-          reviews: shop.reviews ?? null,
-          dishes: shop.dishes || [],
-          checkedAt: new Date().toISOString(),
-        },
-      });
-    }
-    if (!added.length) return data;
-    return { ...data, options: [...added, ...data.options].slice(0, 6) };
-  } catch {
-    signal.throwIfAborted();
-    return data;
-  }
-}
-
 type ReviewTask = { date: string; index: number; item: Meal; city: string; data: Dining };
 async function compare(trip: SavedTrip, tasks: ReviewTask[], signal: AbortSignal, report: (text: string) => void, lookup: Lookup) {
   const evidence = new Map<string, Option['review']>();
@@ -442,13 +443,18 @@ async function compare(trip: SavedTrip, tasks: ReviewTask[], signal: AbortSignal
         evidence.set(place.id, option.review);
         continue;
       }
-      if (checked.size >= 9 || Date.now() >= deadline) break outer;
+      if (checked.size >= 2 || Date.now() >= deadline) break outer;
       checked.add(place.id);
       report(task.date + ' · ' + task.item.start + ' 核对大众点评 · ' + place.name);
       try {
         const value = await lookup(place.city || task.city, place.name, signal);
         signal.throwIfAborted();
         if (!value || typeof value !== 'object') continue;
+        if ('status' in value && (value.status==='restricted' || value.status==='paused')) {
+          stop=value.status==='restricted'?'点评暂时无法访问，已关闭自动核对':'已暂停点评核对，沿用高德推荐';
+          report(stop);
+          break outer;
+        }
         if ('status' in value && value.status === 'takeover') {
           stop = '大众点评需登录或验证，可在设置中处理后重新查找';
           break outer;
@@ -501,18 +507,11 @@ export async function compareOneMeal(
   if (!day?.items[index]) return data;
   const city = data.anchorPlace?.city || day.city || trip.draft.destination;
   const item = day.items[index];
-  let working = data;
-  if (autoDianping()) {
-    working = await enrichWithDianpingDiscovery(city, item, trip.draft, working, session, signal);
-    const task = { date, index, item, city, data: working };
-    await compare(trip, [task], signal, () => {}, lookupPage);
-    working = task.data;
-  } else {
-    const food = trip.plan.budget.find((r) => budgetCategory(r.category) === 'food');
-    const count = trip.plan.days.flatMap((d) => d.items).filter(canChooseMeal).length;
-    const allowance = (item.cost || (food?.amount || 0) / Math.max(count, 1)) / trip.draft.travelers;
-    working = rankWithReviews(working, new Map(), trip.draft, item, date, allowance, new Set());
-  }
+  // Refreshing a meal never opens account pages. Explicit lookup stays on the card.
+  const food = trip.plan.budget.find((r) => budgetCategory(r.category) === 'food');
+  const count = trip.plan.days.flatMap((d) => d.items).filter(canChooseMeal).length;
+  const allowance = (item.cost || (food?.amount || 0) / Math.max(count, 1)) / trip.draft.travelers;
+  const working = rankWithReviews(data, new Map(), trip.draft, item, date, allowance, new Set());
   const ranked=await curateDiningOptions(working, city, item, trip.draft, settings, signal,session,{
     date,before:day.items[index-1]?.location,after:day.items[index+1]?.location,mealPlan:diningContext(trip,date,item),
   });
@@ -523,7 +522,11 @@ export async function compareOneMeal(
 function canAssign(trip: SavedTrip, task: ReviewTask) {
   const { date, item, data, city } = task;
   const first = data.options[0];
-  if (!first.review || first.review.status !== 'matched' || data.selectedId || !canChooseMeal(item)) return false;
+  if (data.selectedId || !canChooseMeal(item)) return false;
+  if(first.review?.status!=='matched' && data.options.some(o=>o.review?.status==='matched')) return false;
+  if(first.review?.status!=='matched' && !(first.price && first.hoursMatch && first.rating && first.rating>=4 &&
+      first.tags?.length && first.meters<=800 && first.place.address && data.anchorPlace &&
+      (!item.cost || first.price*trip.draft.travelers<=item.cost*1.15))) return false;
   if (confirmedActivities(trip.draft).some((e) => e.date === date && matchesConfirmedActivity(e, item, city))) return false;
   if (
     !/附近|周边|商圈|一带|就近|街区|片区|景区外|餐饮区|待定|待选/.test(item.location) ||
@@ -534,8 +537,8 @@ function canAssign(trip: SavedTrip, task: ReviewTask) {
   if (/(?:站内|候车|安检|登机|过安检)/.test(item.title + item.location)) return false;
   if (item.start < '10:00' && first.meters > 600) return false;
   if (dietRequirements(trip.draft).some((r) => r.kind === 'allergy') || /过敏/.test(trip.draft.diet)) return false;
-  if (mealHours(first.review.hours || '', item.start, item.end) === false) return false;
-  return mealHours(first.review.hours || '', item.start, item.end) === true || first.hoursMatch;
+  if (mealHours(first.review?.hours || '', item.start, item.end) === false) return false;
+  return mealHours(first.review?.hours || '', item.start, item.end) === true || first.hoursMatch;
 }
 
 export async function planDianping(
@@ -547,7 +550,21 @@ export async function planDianping(
   settings?: Settings,
   runId?: string,
 ) {
-  const lookup: Lookup | undefined = lookupOverride ?? (autoDianping() ? (runId ? lookupForRun(runId) : lookupPage) : undefined);
+  let blocked=false;
+  const once=new Map<string,Promise<unknown>>();
+  const guard=(query:Lookup):Lookup=>async(city,name,abort)=>{
+    abort.throwIfAborted();
+    if(blocked)return {status:'paused'};
+    const key=city+'|'+name;
+    if(!once.has(key))once.set(key,query(city,name,abort));
+    try {
+      const value=await once.get(key);
+      if(['restricted','takeover','paused'].includes((value as {status:string})?.status))blocked=true;
+      return value;
+    } catch(e){ blocked=true; throw e; }
+  };
+  const query=lookupOverride ?? (autoDianping() ? lookupForRun(runId) : undefined);
+  const lookup=query && guard(query);
   if (!trip.dining) return trip;
   const tasks: ReviewTask[] = [];
   for (const day of trip.plan.days)
@@ -557,19 +574,27 @@ export async function planDianping(
       tasks.push({ date: day.date, index, item, city: data.anchorPlace?.city || day.city || trip.draft.destination, data });
     }
   if (!tasks.length) return trip;
-  if (lookup) await compare(trip, tasks, signal, report, lookup);
+  const agent=!!settings && canUseLlm(settings,'fast') && session.researchModels()>0;
+  if(!agent && settings?.searchEnabled){
+    for(const t of tasks) t.data=await supplementMeal(t.data,t.item,t.city,trip.draft,session,signal,report);
+  }
+  if(!agent && lookup){
+    const missing=tasks.filter(t=>!t.data.options.some(o=>enoughInformation(o,t.item)));
+    if(missing.length) await compare(trip,missing,signal,report,lookup);
+  }
   let next: SavedTrip = { ...trip, dining: { ...trip.dining } };
   const assigned = new Set(Object.values(trip.dining).flatMap(d => d.selectedId ? [d.selectedId] : []));
+  const area=guard(lookupForRun(runId,'discover'));
   for (const task of tasks) {
     signal.throwIfAborted();
-    if (settings && canUseLlm(settings, 'fast') && task.data.options.length >= 2) {
+    if (settings && agent) {
       const items=next.plan.days.find(d=>d.date===task.date)?.items||[];
       task.data = await curateDiningOptions(task.data, task.city, task.item, trip.draft, settings, signal,session,{
         date:task.date,before:items[task.index-1]?.location,after:items[task.index+1]?.location,
         mealPlan:diningContext(next,task.date,task.item),
-      });
-    } else if (task.data.options.length > 3) {
-      task.data = { ...task.data, options: task.data.options.slice(0, 3) };
+      },{report,lookup:blocked?undefined:lookup,area:!blocked && lookup && !lookupOverride?area:undefined});
+    } else {
+      task.data={...task.data,options:[...task.data.options].sort((a,b)=>Number(enoughInformation(b,task.item))-Number(enoughInformation(a,task.item))).slice(0,3)};
     }
     next.dining![diningKey(task.date,task.item)]=task.data;
   }

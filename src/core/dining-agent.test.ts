@@ -1,6 +1,9 @@
+import * as harness from './agent-harness';
+import { publicMenu } from './meal-evidence';
+import type { Settings } from './types';
 import { it, expect, vi } from 'vitest';
 import { demoTrip } from './demo';
-import { assessDeals, planDianping, rankWithReviews } from './dining-agent';
+import { reserveDianpingLookup, assessDeals, planDianping, rankWithReviews } from './dining-agent';
 import { diningKey, mealChoices, selectDining } from './dining';
 import { parseSavedTrip } from './storage';
 import { prepareTripWrite } from './planning-submission';
@@ -99,4 +102,77 @@ it('preserves existing arrangements on a login gate, protects reservations and p
   item.title='已预订餐厅';
   await planDianping(trip,session,signal,()=>{},gate);
   expect(gate).toHaveBeenCalledTimes(1);
+});
+
+it('shares the automatic allowance across runs and counts failures as attempts',()=>{
+  let value:string|null=null;
+  const store={getItem:()=>value,setItem:(_k:string,v:string)=>{value=v;}};
+  expect([0,100,200,1800000,1800001].map(t=>reserveDianpingLookup(store,t))).toEqual([true,true,false,true,false]);
+});
+
+it('ends all remaining checks after an access restriction and keeps the meal',async()=>{
+  const {trip,session,item,day}=sample();
+  const lookup=vi.fn(async()=>({status:'restricted'}));
+  const result=await planDianping(trip,session,new AbortController().signal,()=>{},lookup);
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(result.plan).toEqual(trip.plan);
+  expect(result.dining![diningKey(day.date,item)].reviewNote).toContain('暂时无法访问');
+});
+
+it('uses complete map records without contacting Dianping and commits a compatible meal',async()=>{
+  const {trip,session,index,data}=sample();
+  data.anchorPlace={...data.options[0].place,id:'anchor',name:'湖滨'};
+  data.options[0].tags=['东坡肉'];
+  data.options[0].price=30;
+  const lookup=vi.fn();
+  const result=await planDianping(trip,session,new AbortController().signal,()=>{},lookup);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(result.plan.days[0].items[index].location).toBe('街角小店');
+});
+
+it('lets Pi stop after a restriction and use an exact public branch without fabricating a deal',async()=>{
+  const {trip,session,day,item,data}=sample();
+  day.city='杭州';
+  session.availableServices=()=>6;
+  session.researchModels=()=>4;
+  const lookup=vi.fn(async()=>({status:'restricted'}));
+  const web={results:[{url:'https://example.org/branch',title:'杭州 '+restaurant,summary:'人均约68元，推荐菜：东坡肉、鱼丸。'}]};
+  expect(publicMenu(web,data.options[1],'南京',trip.draft)).toBeUndefined();
+  const search=vi.spyOn(session,'request').mockResolvedValue(web);
+  const loop=vi.spyOn(harness,'runPiToolLoop').mockImplementation(async opts=>{
+    const [check,submit]=opts.tools;
+    for(const source of ['detail','detail','web']) await check.execute('t',{id:'s1',source});
+    await submit.execute('s',{picks:[{id:'s1',reason:'湖滨附近的本帮菜，适合沿湖散步后用餐'}]});
+    return {events:[],messages:[],rounds:3,calls:3,errorMessage:undefined};
+  });
+  try {
+    const result=await planDianping(trip,session,new AbortController().signal,()=>{},lookup,
+      {searchEnabled:true,hasKey:true,baseUrl:''} as Settings);
+    const top=result.dining![diningKey(day.date,item)].options[0];
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(top.publicMenu?.dishes).toEqual(['东坡肉','鱼丸']);
+    expect(top.review).toBeUndefined();
+    expect(top.deal).toBeUndefined();
+    expect(result.plan.budget).toEqual(trip.plan.budget);
+  } finally {loop.mockRestore();}
+});
+
+it('matches standalone local shops by street/district tokens and full-width colons in publicMenu',()=>{
+  const {trip,data}=sample();
+  const solo={
+    ...data.options[1],
+    place:{...data.options[1].place,name:'好成财牛排馆',district:'鲤城区',address:'福建省泉州市鲤城区涂门街221号'},
+  };
+  const web={results:[{
+    url:'https://example.org/quanzhou-food',
+    title:'泉州老字号好成财牛排馆打卡攻略',
+    summary:'位于涂门街的老牌闽南牛排馆，人均：55元，营业时间：10:30—21:30，招牌菜：牛排、咸饭、萝卜汤。',
+  }]};
+  const matched=publicMenu(web,solo,'泉州',trip.draft);
+  expect(matched?.price).toBe(55);
+  expect(matched?.hours).toBe('10:30—21:30');
+  expect(matched?.dishes).toEqual(['牛排','咸饭','萝卜汤']);
+  // Cross-city mismatch must still be rejected.
+  expect(publicMenu(web,solo,'厦门',trip.draft)).toBeUndefined();
 });

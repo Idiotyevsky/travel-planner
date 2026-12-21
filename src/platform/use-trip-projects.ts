@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { sameJson } from '../core/scoped-trip-change';
 import { editableTripDraftSchema, type TripProject } from '../core/trip-project';
 import { emptyDraft, type TripDraft } from '../core/types';
-import { confirmTripProject, createTripProject, deleteTripProject, listTripProjects, loadTripProject, saveTripProjectDraft } from './bridge';
+import { sanitizeWellFormedValue, confirmTripProject, createTripProject, deleteTripProject, listTripProjects, loadTripProject, saveTripProjectDraft } from './bridge';
 
 const legacyKey = 'shitu.draft.v1';
 const recoveryPrefix = 'shitu.trip-project.';
@@ -51,6 +51,13 @@ async function legacyProjectId(raw: string) {
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 const staleProject = (error: unknown) => !!error && typeof error === 'object' && 'code' in error &&
   ['trip_project_conflict', 'trip_project_deleted'].includes(String(error.code));
+
+// Compare the exact representation that crosses IPC and comes back through the project schema.
+function persistedDraft(input: TripDraft): TripDraft {
+  const parsed = editableTripDraftSchema.safeParse(sanitizeWellFormedValue(input));
+  if (!parsed.success) throw new Error('旅行草稿格式有误，请核对输入后重试。');
+  return parsed.data;
+}
 
 class ProjectConflict extends Error {
   constructor() { super('这份旅行的需求已在其他窗口更新。本窗口的修改可另存为一份草稿。'); }
@@ -136,7 +143,7 @@ export class TripProjectEditor {
     const journalKey = key?.startsWith(`${recoveryPrefix}pending.${id}.`) ? key : editor.key;
     const raw = readStorage(journalKey);
     const value = raw && readJSON(raw) as Recovery | undefined;
-    const draft = editableTripDraftSchema.safeParse(value && value.draft);
+    const draft = editableTripDraftSchema.safeParse(sanitizeWellFormedValue(value && value.draft));
     if (!raw || !value || value.id !== id || value.key !== journalKey || (value.base !== null && !Number.isSafeInteger(value.base)) || !draft.success) return head ? editor : undefined;
     if (head && sameJson(draft.data, head.draft)) {
       forgetStorage(journalKey, raw);
@@ -218,15 +225,22 @@ export class TripProjectEditor {
     return true;
   };
 
-  private async writeDraft(editor: Editor, draft: TripDraft) {
+  private async writeDraft(editor: Editor, draft: TripDraft, base = editor.base): Promise<TripProject> {
     try {
-      if (editor.base === null) return await this.api.create(editor.id, draft);
-      return await this.api.save(editor.id, editor.base, draft);
+      if (base === null) return await this.api.create(editor.id, draft);
+      return await this.api.save(editor.id, base, draft);
     } catch (error) {
       const head = await this.api.load(editor.id).catch(() => null);
       if (head) this.remember(head);
       if (head && sameJson(head.draft, draft)) return head;
-      if (head && head.revision !== editor.base || staleProject(error)) throw new ProjectConflict();
+      // A confirmation can advance the revision without touching the draft. Retry once
+      // against that revision only if the original baseline is known and still identical.
+      if (base !== null && base === editor.base && editor.head?.revision === base &&
+          head && head.revision > base && sameJson(head.draft, editor.head.draft) &&
+          error && typeof error === 'object' && 'code' in error && error.code === 'trip_project_conflict') {
+        return this.writeDraft(editor, draft, head.revision);
+      }
+      if (head && head.revision !== base || staleProject(error)) throw new ProjectConflict();
       throw error;
     }
   }
@@ -241,17 +255,22 @@ export class TripProjectEditor {
       try {
         while (editor.dirty || !editor.head) {
           const importing = editor.base === null && editor.legacy;
-          const draft = importing ? importing.draft : editor.draft;
+          const input = importing ? importing.draft : editor.draft;
+          const draft = persistedDraft(input);
           const head = await this.writeDraft(editor, draft);
           if (!sameJson(head.draft, draft)) {
-            if (!importing) throw new ProjectConflict();
+            if (!importing) {
+              if (editor.base === null) throw new ProjectConflict();
+              throw new Error('保存结果与输入不一致，已保留本地修改，请重试。');
+            }
             editor.head = head;
             this.remember(head);
             this.clearLegacy(editor);
-            if (!sameJson(editor.draft, draft)) throw new ProjectConflict();
+            if (!sameJson(editor.draft, input)) throw new ProjectConflict();
             editor.draft = head.draft;
           }
           editor.head = head;
+          if (editor.draft === input) editor.draft = head.draft;
           editor.base = head.revision;
           editor.dirty = !sameJson(editor.draft, head.draft);
           this.remember(head);
@@ -306,7 +325,7 @@ export class TripProjectEditor {
     const source = this.active;
     const editor = this.createEditor(crypto.randomUUID(), source?.draft ?? this.blank);
     await this.flushEditor(editor);
-    while (source && !sameJson(source.draft, editor.draft)) {
+    while (source && !sameJson(persistedDraft(source.draft), editor.draft)) {
       editor.draft = source.draft;
       editor.dirty = true;
       await this.flushEditor(editor);
@@ -361,13 +380,13 @@ export class TripProjectEditor {
   }
 
   confirm = async () => {
-    const editor = this.active, draft = editor?.draft;
+    const editor = this.active, draft = editor && persistedDraft(editor.draft);
     if (!editor || !draft || this.transition) throw new Error('请先打开要规划的旅行草稿。');
     clearTimeout(this.timer);
     const head = await this.flushEditor(editor);
-    if (this.active !== editor || !sameJson(draft, editor.draft)) throw new Error('需求在保存期间有修改，请核对后再开始规划。');
+    if (this.active !== editor || !sameJson(draft, persistedDraft(editor.draft))) throw new Error('需求在保存期间有修改，请核对后再开始规划。');
     const receipt = await this.confirmEditor(editor, head, draft);
-    if (this.active !== editor || !sameJson(draft, editor.draft) || !sameJson(draft, receipt.draft) || receipt.confirmedSpecVersion === null || receipt.hasDraftChanges) {
+    if (this.active !== editor || !sameJson(draft, persistedDraft(editor.draft)) || !sameJson(draft, receipt.draft) || receipt.confirmedSpecVersion === null || receipt.hasDraftChanges) {
       throw new Error('需求在确认期间有修改，请核对后再开始规划。');
     }
     return receipt;

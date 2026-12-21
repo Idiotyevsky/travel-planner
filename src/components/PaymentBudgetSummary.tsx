@@ -5,7 +5,7 @@ import { money } from './format';
 export default function PaymentBudgetSummary({ trip }: { trip: SavedTrip }) {
   const cash = paymentBudgetProjection(trip);
   const amount = (minor: number) => money(minor / 100);
-  const spending = cash.remainingMinor === null ? '账目待核对' : !cash.hasKnownForecast ? '待估算' : amount(cash.remainingMinor);
+  const spending = cash.remainingMinor === null ? '待补全' : !cash.hasKnownForecast ? '待查' : amount(cash.remainingMinor);
   const combination = trip.checks.find(check => check.code === 'external_plan_combination');
   return <><section aria-label="已付与预计支出" className="payment-budget">
     <dl>
@@ -19,8 +19,8 @@ export default function PaymentBudgetSummary({ trip }: { trip: SavedTrip }) {
     {cash.outsideMinor > 0 && <p>预算外交通净实付 {amount(cash.outsideMinor)}。</p>}
     {cash.contingencyMinor > 0 && <p>机动预留 {amount(cash.contingencyMinor)}。</p>}
     {cash.unrecordedBooked > 0 && <p>{cash.unrecordedBooked} 项已订项目尚未记录实付。</p>}
-    {cash.unresolved.length > 0 && <details><summary>{cash.unresolved.length} 项净实付的预算归属待核对</summary><ul>{cash.unresolved.map(record => <li key={record.key}>{record.title} · {amount(netBookingPayment(record))}</li>)}</ul></details>}
-    {cash.unappliedCredits.length > 0 && <details><summary>{cash.unappliedCredits.length} 项费用冲减待核对</summary><ul>{cash.unappliedCredits.map(record => <li key={record.key}>{record.title} · 原费用已变化或归属待核对</li>)}</ul></details>}
+    {cash.unresolved.length > 0 && <details><summary>{cash.unresolved.length} 项净实付未归类</summary><ul>{cash.unresolved.map(record => <li key={record.key}>{record.title} · {amount(netBookingPayment(record))}</li>)}</ul></details>}
+    {cash.unappliedCredits.length > 0 && <details><summary>{cash.unappliedCredits.length} 项费用冲减待处理</summary><ul>{cash.unappliedCredits.map(record => <li key={record.key}>{record.title} · 原费用已变化或未归类</li>)}</ul></details>}
   </section>
     {combination && <section className="budget-quote-checks" aria-label="首版方案的组合取舍">
       <strong>首版方案的组合取舍</strong>

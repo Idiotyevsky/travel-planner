@@ -14,11 +14,11 @@ export default function PriceBasisDetails({ option, sources }: { option: TravelP
     {estimate && <>
       <p>{estimate.reason}</p>
       <p>采用样本中位数 {money(estimate.amount)}，样本范围 {money(estimate.low)}—{money(estimate.high)}。</p>
-      <p>{estimate.checkIn}—{estimate.checkOut} · {hotelPartyLabel(estimate)} · {estimate.rooms} 间。实际价格以指定日期的报价为准。</p>
+      <p>{estimate.checkIn}—{estimate.checkOut} · {hotelPartyLabel(estimate)} · {estimate.rooms} 间</p>
       {estimate.evidence.map((sample, index) => <blockquote key={index}>{sample.quote}（{sample.sourceId}）</blockquote>)}
     </>}
     {origin && <>
-      <p>原币记录 {origin.amount} {origin.currency}。{converted ? `按汇率 ${origin.rateToCny} 折合 ${money(option.price)}，实际支付汇率可能变化。` : '换算仍待核对。'}</p>
+      <p>原币 {origin.amount} {origin.currency}{converted ? `，按汇率 ${origin.rateToCny} 折合 ${money(option.price)}` : '，换算待补'}</p>
       {origin.sourceId && safeOriginQuote && <blockquote>{origin.quote}（{origin.sourceId}）</blockquote>}
       {converted && <blockquote>{origin.rateQuote}（{origin.rateSourceId}）</blockquote>}
     </>}

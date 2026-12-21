@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { budgetCategory } from './budget-category';
 import { hotelStayPriceSchema, tripSchemaVersion, type SavedTrip } from './types';
 import { applyBookingLedgerRecord } from './scoped-booking-ledger';
-import { weatherForecastSchema, weatherProviderUrl } from './weather-evidence';
+import { weatherForecastSchema, weatherProviderUrl, meteoUrl } from './weather-evidence';
 import { stayPriceMatches } from './lodging';
 
 const safeKey = z.string().min(1).max(2048).refine(key => !['__proto__', 'prototype', 'constructor'].includes(key));
@@ -220,7 +220,7 @@ function allowsWeather(trip: Document, edit: Edit) {
   if (edit.path.length === 1 && field === 'apiRuns') return Array.isArray(edit.value) && edit.value.length <= 50;
   const sources = list(trip.sources);
   const source = doc(edit.value);
-  return edit.path.length === 2 && field === 'sources' && key === sources.length && key < 200 && source.kind === 'weather' && source.state === 'read' && source.url === weatherProviderUrl &&
+  return edit.path.length === 2 && field === 'sources' && key === sources.length && key < 200 && source.kind === 'weather' && source.state === 'read' && source.url === (doc(source.weatherForecast).provider === 'open_meteo' ? meteoUrl : weatherProviderUrl) &&
     typeof source.id === 'string' && source.id.startsWith('weather-') && !sources.some(existing => doc(existing).id === source.id) && weatherForecastSchema.safeParse(source.weatherForecast).success;
 }
 

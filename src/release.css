@@ -7,12 +7,12 @@
 
 :root {
   color-scheme: light;
-  font-family: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-family: 'Palatino Linotype', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
   font-size: 15px;
-  --display: 'Noto Serif SC', 'Songti SC', SimSun, serif;
+  --display: 'Palatino Linotype', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
   --serif: var(--display);
   --hand: var(--display);
-  --comic: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --comic: var(--display);
   --text: #20342f;
   --muted: #4d605b;
   --paper: #fffdf9;

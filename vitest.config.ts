@@ -1,2 +1,2 @@
 import { defineConfig } from 'vitest/config';
-export default defineConfig({ test: { include: ['src/**/*.test.ts'], environment: 'node', css: { include: [/booklet\.css(?:\?|$)/] } } });
+export default defineConfig({ test: { include: ['src/**/*.test.{ts,tsx}'], environment: 'node', css: { include: [/booklet\.css(?:\?|$)/] } } });

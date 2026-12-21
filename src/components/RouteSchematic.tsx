@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { LoaderCircle, Sparkles } from 'lucide-react';
 import type { ActivityTransportMode, DayRouteGuide, Direction } from '../core/types';
 import type { RouteStop } from '../core/route-map';
 import { extractDirectionSteps, formatDistance, layoutSchematicNodes } from '../core/route-guide';
@@ -50,18 +49,12 @@ export default function RouteSchematic({
   guide,
   selected,
   onSelect,
-  onSynthesize,
-  synthesizing,
-  canSynthesize,
 }: {
   stops: RouteStop[];
   legs: SchematicLeg[];
   guide: DayRouteGuide;
   selected?: string;
   onSelect?: (key: string) => void;
-  onSynthesize?: () => void;
-  synthesizing?: boolean;
-  canSynthesize?: boolean;
 }) {
   // Taller balanced proportions for full-height calm map canvas
   const width = 760;
@@ -251,17 +244,6 @@ export default function RouteSchematic({
 
       <div className="med-map-caption">
         <span>{guide.headline}</span>
-        {canSynthesize && onSynthesize && (
-          <button
-            type="button"
-            className="text-button"
-            disabled={synthesizing}
-            onClick={onSynthesize}
-          >
-            {synthesizing ? <LoaderCircle size={13} className="spin" /> : <Sparkles size={13} />}
-            {synthesizing ? '更新中…' : '优化图解'}
-          </button>
-        )}
       </div>
     </div>
   );

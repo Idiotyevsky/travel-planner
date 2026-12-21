@@ -66,6 +66,7 @@ pub fn save_checkpoint(state: &AppState, run: &Value, expected_revision: Option<
 #[tauri::command]
 pub fn enqueue_planning_job(app: AppHandle, window: WebviewWindow, run: Value, expected_revision: Option<i64>, base_updated_at: Option<String>) -> Result<(), String> {
     main_only(&window)?;
+    let _ = ensure_worker(&app);
     enqueue(&app, &run, expected_revision, base_updated_at.as_deref())
 }
 
@@ -110,6 +111,17 @@ pub fn stop_planning_job(app: AppHandle, window: WebviewWindow, state: State<App
 }
 
 #[tauri::command]
+pub fn delete_planning_job(app: AppHandle, window: WebviewWindow, state: State<AppState>, id: String) -> Result<(), String> {
+    main_only(&window)?;
+    {
+        let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+        job_queue::remove(&database, &id)?;
+    }
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn publish_planning_progress(app: AppHandle, window: WebviewWindow, state: State<AppState>, lease: Lease, progress: Value) -> Result<(), String> {
     check_caller(&window, Some(&lease))?;
     {
@@ -125,7 +137,11 @@ pub fn jobs(state: &AppState) -> Result<Vec<job_queue::JobStatus>, String> {
 }
 
 #[tauri::command]
-pub fn list_planning_jobs(state: State<AppState>) -> Result<Vec<job_queue::JobStatus>, String> { jobs(&state) }
+pub async fn list_planning_jobs(app: AppHandle) -> Result<Vec<job_queue::JobStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || jobs(&app.state::<AppState>()))
+        .await
+        .map_err(|_| "后台任务列表读取失败".to_string())?
+}
 
 #[tauri::command]
 pub fn report_worker_error(app: AppHandle, window: WebviewWindow, message: String) -> Result<(), String> {
@@ -176,6 +192,18 @@ pub fn changed(app: &AppHandle) {
     }
 }
 
+pub fn ensure_worker(app: &AppHandle) -> tauri::Result<()> {
+    if app.get_webview_window(WORKER).is_some() { return Ok(()); }
+    let mut worker = WebviewWindowBuilder::new(app, WORKER, WebviewUrl::App("index.html".into()))
+        .title("拾途后台规划").visible(false).skip_taskbar(true).focused(false);
+    if let Some(path) = &app.state::<WindowProfile>().0 { worker = worker.data_directory(path.clone()); }
+    match worker.build() {
+        Ok(_) => { changed(app); Ok(()) }
+        Err(_) if app.get_webview_window(WORKER).is_some() => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn setup(app: &AppHandle, with_tray: bool) -> tauri::Result<()> {
     if with_tray {
         let open = MenuItem::with_id(app, "open", "打开拾途", true, None::<&str>)?;
@@ -195,10 +223,16 @@ pub fn setup(app: &AppHandle, with_tray: bool) -> tauri::Result<()> {
         if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
         tray.build(app)?;
     }
-    let mut worker = WebviewWindowBuilder::new(app, WORKER, WebviewUrl::App("index.html".into()))
-        .title("拾途后台规划").visible(false).skip_taskbar(true).focused(false);
-    if let Some(path) = &app.state::<WindowProfile>().0 { worker = worker.data_directory(path.clone()); }
-    worker.build()?;
-    changed(app);
+    // In normal interactive launch without active queued jobs, defer spawning the hidden worker
+    // WebView2 so its 1MB JS bundle never contends with the opening animation or first interaction.
+    if with_tray && !has_active_jobs(app) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(2400)).await;
+            let _ = ensure_worker(&handle);
+        });
+    } else {
+        ensure_worker(app)?;
+    }
     Ok(())
 }

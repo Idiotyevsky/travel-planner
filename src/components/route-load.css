@@ -1,0 +1,13 @@
+.route-load { margin: 12px 0; line-height: 1.7; }
+.route-load p, .capacity-days { color: var(--ink-2); font-size: 15px; margin: 6px 0; }
+.route-load p:first-child { color: var(--olive); }
+.route-load p.tight { color: #9b4927; }
+.route-stop { display: grid; grid-template-columns: 3em minmax(0,1fr) auto; align-items: baseline; gap: 12px; padding: 7px 0; }
+.route-stop span { font-size: 15px; color: var(--ink-2); }
+.route-stop strong { font-weight: 500; overflow-wrap: anywhere; }
+.route-decision { border-left: 3px solid var(--terracotta); padding: 12px 18px; background: var(--surface-soft); }
+.route-decision button { margin: 4px 16px 4px 0; }
+.capacity-days summary { cursor: pointer; color: var(--accent); }
+.capacity-days div { padding: 4px 0; font-variant-numeric: tabular-nums; }
+.capacity-days small { line-height: 1.65; }
+@media(max-width:600px){ .route-stop { gap: 6px; } .route-stop span:last-child { grid-column: 2; } }

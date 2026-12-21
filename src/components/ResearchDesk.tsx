@@ -112,7 +112,7 @@ export default function ResearchDesk({runId,busy,obscured,progress,sources,event
   // Say what the assistant is doing and what it just learned, in plain words.
   const reading=current?.tool==='open_page'?current:undefined;
   const readingSource=reading?.url?sources.find(s=>s.url===reading.url):undefined;
-  const purpose=status?.host==='大众点评'?'核对大众点评口碑':reading?'阅读 · '+(tidy(readingSource?.title)||hostOf(reading.url||reading.detail)):current?.tool==='web_search'?'搜索 · '+current.detail:status?'查阅网页':'';
+  const purpose=status?.host==='大众点评'?'查看大众点评口碑':reading?'阅读 · '+(tidy(readingSource?.title)||hostOf(reading.url||reading.detail)):current?.tool==='web_search'?'搜索 · '+current.detail:status?'查阅网页':'';
   const lastRead=[...events].reverse().find(e=>e.tool==='open_page' && e.status!=='running');
   const outcome=(()=>{
     if(!lastRead) return '';

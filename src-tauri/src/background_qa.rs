@@ -1,4 +1,4 @@
-use crate::{desktop_planning, job_queue, load_trips, trip_store, trip_versions, AppState};
+use crate::{desktop_planning, job_queue, trip_store, trip_versions, AppState};
 use serde_json::{json, Value};
 use std::{
     fs::{self, OpenOptions},
@@ -298,10 +298,16 @@ fn command(app: &AppHandle, command: &str, payload: &Value, directory: &Path) ->
         "qa_destroy_main" => change_main_window(app, false),
         "qa_show_main" => change_main_window(app, true),
         "qa_runs" => read_runs(app),
-        "qa_run_summaries" => crate::load_planning_run_summaries(app.state::<AppState>()).map(|runs| json!(runs)),
+        "qa_run_summaries" => {
+            let state = app.state::<AppState>();
+            let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+            crate::runtime_store::load_summaries(&database).map(|runs| json!(runs))
+        }
         "qa_read_checkpoint" => {
             let id = payload["id"].as_str().ok_or("缺少任务ID")?;
-            crate::load_planning_run(app.state::<AppState>(), id.into()).map(|run| json!(run))
+            let state = app.state::<AppState>();
+            let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+            crate::runtime_store::load_one(&database, id).map(|run| json!(run))
         }
         "qa_dispatches" => {
             let id = payload["id"].as_str().ok_or("缺少任务ID")?;
@@ -334,8 +340,16 @@ fn command(app: &AppHandle, command: &str, payload: &Value, directory: &Path) ->
             let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
             crate::trip_projects::load(&database, id).map(|project| json!(project)).map_err(|error| error.error)
         }
-        "qa_trips" => load_trips(app.state::<AppState>()).map(|trips| json!(trips)),
-        "qa_trip_catalog" => crate::load_trip_catalog(app.state::<AppState>()).map(|catalog| json!(catalog)),
+        "qa_trips" => {
+            let state = app.state::<AppState>();
+            let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+            crate::trip_recovery::readable_trips(&database).map(|trips| json!(trips))
+        }
+        "qa_trip_catalog" => {
+            let state = app.state::<AppState>();
+            let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+            crate::trip_recovery::catalog(&database).map(|catalog| json!(catalog))
+        }
         "qa_raw_trip_record" => {
             let state = app.state::<AppState>();
             let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
@@ -352,7 +366,11 @@ fn command(app: &AppHandle, command: &str, payload: &Value, directory: &Path) ->
             let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
             crate::image_archive::save(&database, &state.image_directory, &key, &bytes, mime)
         }
-        "qa_events" => crate::list_planning_events(app.state::<AppState>(), payload["afterSeq"].as_i64(), payload["limit"].as_i64()).map(|page| json!(page)),
+        "qa_events" => {
+            let state = app.state::<AppState>();
+            let database = state.database.lock().map_err(|_| "本地数据库不可用")?;
+            crate::planning_events::read(&database, payload["afterSeq"].as_i64(), payload["limit"].as_i64()).map(|page| json!(page))
+        }
         "qa_object_change" => {
             let change = serde_json::from_value(payload["change"].clone()).map_err(|_| "隔离验收项目变更格式无效")?;
             let state = app.state::<AppState>();

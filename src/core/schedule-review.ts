@@ -4,6 +4,7 @@ import type { ApiSession } from './api-session';
 import type { ResearchSession } from './research';
 import type { Check, Progress, Settings, TravelPlan, TripDraft } from './types';
 import { activityTransportMode, isScheduledTransport } from './transport-mode';
+import { confirmedActivities, matchesConfirmedActivity } from './fixed-events';
 import { missingRequiredPlaces } from './plan-consistency';
 import { budgetOverview } from './budget-limits';
 
@@ -43,6 +44,24 @@ const time=z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const shifts=z.array(z.object({id:z.string(),start:time,end:time})).min(1).max(100);
 const mins=(t:string)=>Number(t.slice(0,2))*60+Number(t.slice(3));
 const reference=(date:string,index:number)=>date+'#'+(index+1);
+const compactText=(s:string)=>s.replace(/\s/g,'');
+function isProtectedFixedItem(
+  plan:TravelPlan,
+  draft:TripDraft,
+  day:TravelPlan['days'][number],
+  item:TravelPlan['days'][number]['items'][number],
+) {
+  if(confirmedActivities(draft).some(event=>event.date===day.date && matchesConfirmedActivity(event,item,day.city))) return true;
+  if(item.category==='transport') return false;
+  return (plan.fixedEvents||[]).some(event=>{
+    if(event.date!==day.date) return false;
+    const text=compactText(item.location+item.title+item.description);
+    const titleDesc=compactText(item.title+item.description);
+    const loc=compactText(event.location||'');
+    const title=compactText(event.title||'');
+    return (loc.length>=2 && text.includes(loc)) || (title.length>=2 && titleDesc.includes(title));
+  });
+}
 export function tryTimings(base:TravelPlan,draft:TripDraft,input:unknown) {
   const plan=structuredClone(base);
   const changes=shifts.parse(input);
@@ -57,7 +76,7 @@ export function tryTimings(base:TravelPlan,draft:TripDraft,input:unknown) {
       if(change.start===item.start && change.end===item.end) continue;
       if(item.scheduleEdited==='explicit'||item.ticketAdmission||isScheduledTransport(activityTransportMode(item)) ||
         item.bookingId && plan.bookings.some(b=>b.id===item.bookingId && b.category==='transport') ||
-        draft.fixedCommitments?.length || plan.fixedEvents?.some(e=>e.date===day.date)) throw Error(id+' 属于受保护安排，请改动其他活动');
+        isProtectedFixedItem(plan,draft,day,item)) throw Error(id+' 属于受保护安排，请改动其他活动');
       const duration=mins(change.end)-mins(change.start);
       const original=mins(item.end)-mins(item.start);
       const floor=item.category==='sight'?Math.min(90,original):item.category==='meal'?Math.min(30,original):original;

@@ -261,8 +261,10 @@ fn weather_allowed(trip: &Value, edit: &Edit) -> bool {
     let (Some(value), [root, PathPart::Index(index)]) = (edit.value(), edit.path()) else { return false; };
     let sources = array(&trip["sources"]);
     let forecast = &value["weatherForecast"];
+    let extended = forecast["provider"] == "open_meteo";
+    let provider_url = if extended { "https://open-meteo.com/" } else { "https://lbs.amap.com/api/webservice/guide/api-advanced/weatherinfo" };
     if field(root) != "sources" || *index != sources.len() || *index >= 200 || value["kind"] != "weather" || value["state"] != "read"
-        || value["url"] != "https://lbs.amap.com/api/webservice/guide/api-advanced/weatherinfo"
+        || value["url"] != provider_url
         || !text(&value["id"]).starts_with("weather-") || sources.iter().any(|source| source["id"] == value["id"])
         || !timestamp(&value["queriedAt"]) || !bounded_text(&value["title"], 120) || !bounded_text(&value["excerpt"], 200) || !bounded_text(&value["content"], 4000)
         || !timestamp(&forecast["issuedAt"]) || !bounded_text(&forecast["city"], 100)
@@ -271,7 +273,7 @@ fn weather_allowed(trip: &Value, edit: &Edit) -> bool {
     }
     let days = array(&forecast["days"]);
     let mut dates = HashSet::new();
-    (1..=4).contains(&days.len()) && days.iter().all(|day| {
+    (1..=if extended { 16 } else { 4 }).contains(&days.len()) && days.iter().all(|day| {
         let date = text(&day["date"]);
         date.len() == 10 && dates.insert(date) && bounded_text(&day["day"], 20) && bounded_text(&day["night"], 20)
             && ["dayTemp", "nightTemp"].iter().all(|key| day[*key].as_i64().is_some_and(|number| (-90..=65).contains(&number)))

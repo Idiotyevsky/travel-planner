@@ -21,6 +21,26 @@ it('leaves verification and account pages to the user',()=>{
   expect(inspect(name,'','','/member/123')).toEqual({status:'manual'});
   expect(inspect(name,'','请登录/注册','/','check')).toEqual({status:'signed_out'});
   expect(inspect(name,'','','/','check')).toEqual({status:'unknown'});
+  // New React homepage account slot between 关于我们 and 去APP查看
+  const signedDoc = {
+    body: { innerText: '上海 关于我们\n旅行者小陈\n去APP查看' },
+    title: '上海美食-大众点评',
+    readyState: 'complete',
+    querySelectorAll: (s: string) => s === '#myInput' ? [{ innerText: '', getClientRects: () => [1] }] : [],
+  };
+  expect(runInNewContext('('+script+')(args)', {
+    document: signedDoc,
+    location: new URL('https://www.dianping.com/'),
+    args: { phase: 'check', city: '', name: '' },
+    getComputedStyle: () => ({ visibility: 'visible' }),
+  })).toEqual({ status: 'signed_in' });
+  const signedOutSlotDoc = { ...signedDoc, body: { innerText: '上海 关于我们\n登录/注册\n去APP查看' } };
+  expect(runInNewContext('('+script+')(args)', {
+    document: signedOutSlotDoc,
+    location: new URL('https://www.dianping.com/'),
+    args: { phase: 'check', city: '', name: '' },
+    getComputedStyle: () => ({ visibility: 'visible' }),
+  })).toEqual({ status: 'signed_out' });
 });
 it('keeps a similar branch tentative and opens only the exact one',()=>{
   const label='绿茶餐厅(云栖竹径·湖滨银泰in77店)';
@@ -67,4 +87,9 @@ it('routes tourist cities directly and discovers top-rated restaurants in discov
     status: 'discovered',
     items: [{ label: '斯丹姜母鸭(西街店)', shopPath: '/shop/qz123', price: 68, reviews: 3210, rating: 4.8, dishes: ['姜母鸭', '海蛎煎'] }],
   });
+});
+
+it('stops before any page interaction when Dianping limits access',()=>{
+  for(const message of ['暂时无法访问','访问过于频繁','操作频繁','访问受限','429 Too Many Requests'])
+    expect(inspect(name,'',message,'/risk','search')).toEqual({status:'restricted'});
 });

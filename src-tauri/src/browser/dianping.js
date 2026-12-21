@@ -1,6 +1,8 @@
 ({phase, city, name, expectedPath, expectedReviews, discover}) => {
   const status = status => ({status});
   if (!document.body || document.readyState === 'loading' || location.href === 'about:blank') return status('loading');
+  const header = document.body.innerText.slice(0,1800);
+  if (/暂时无法访问|暂无法访问|访问.{0,4}频繁|操作.{0,4}频繁|请求.{0,4}频繁|访问受限|异常访问|403 Forbidden|429 Too Many Requests/i.test(header+' '+document.title)) return status('restricted');
   if (location.protocol !== 'https:' || !['www.dianping.com','dianping.com','m.dianping.com'].includes(location.hostname)
       || /login|passport|verify|captcha|account|risk|\/sec\//i.test(location.pathname)) return status('takeover');
   const visible = node => node && node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
@@ -8,17 +10,40 @@
   const text = node => (node?.innerText || '').trim();
   const first = selector => text(all(selector)[0]);
   if (all('input[type=password],iframe[src*="captcha"],iframe[src*="passport"],.login-modal').length) return status('takeover');
-  if (!/^\/(?:$|shop\/|search\/|[a-z0-9_-]+\/?$|citylist)/i.test(location.pathname) || /^\/(?:member|user|my|order|payment|account|settings|profile)/i.test(location.pathname)) return status('manual');
-  const header = document.body.innerText.slice(0,1800);
   if (/请完成验证|安全验证|拖动滑块|访问验证|请先登录|登录后查看|请登录后|验证中心|异常访问|访问受限|403 Forbidden/i.test(header+' '+document.title)) return status('takeover');
   if (phase === 'check') {
-    const signed = all('a[href*="/member/"],a[href*="logout"],.user-info .user-name,.userinfo .username').some(el =>
-      el.closest('header,nav,#top-nav,.top-nav,.header,.user-info,.userinfo') && !!text(el));
-    if (/退出登录|退出帐号|退出账号|消息\s*个人中心/.test(header) || signed) return status('signed_in');
-    if (/请登录\s*[/|]\s*注册/.test(header) || all('a,button').some(el=>/^(?:你好，请)?登录(?:[ /|]+注册)?$/.test(text(el)))) return status('signed_out');
-    if (all('#myInput').length && /关于我们\s+[^\s]{1,36}\s+去APP查看/.test(header)) return status('signed_in');
+    const navRoot = all('#top-nav, .top-nav, header, .header, .site-nav, nav')[0] || document.body;
+    const navText = text(navRoot).slice(0, 600);
+    const navLinks = typeof navRoot?.querySelectorAll === 'function'
+      ? [...navRoot.querySelectorAll('a, button')].filter(visible)
+      : all('a, button');
+    const slotMatch = /关于我们\s+([^\n]{1,40}?)\s+去APP查看/.exec(header);
+    const slotText = slotMatch ? slotMatch[1].trim() : '';
+    const slotIsLogin = Boolean(slotText) && /登录|注册|请登录/.test(slotText);
+    const slotIsUser = Boolean(slotText) && all('#myInput').length > 0 && !slotIsLogin
+      && !/^(?:商务合作|帮助中心|商户服务|网站导航|下载|客服|写点评|消息|我的)$/.test(slotText);
+    const hasLoginBtn =
+      slotIsLogin ||
+      /你好，请登录|请登录\s*[/|]\s*注册|(?<![\p{L}\p{N}])登录\s*[/|]\s*注册/u.test(navText) ||
+      navLinks.some(el =>
+        /^(?:你好，请)?登录(?:[ /|]+注册)?$/.test(text(el)) ||
+        /passport\.meituan\.com|\/login\b/i.test(typeof el.getAttribute === 'function' ? el.getAttribute('href') || '' : '')
+      );
+    const hasLogout =
+      /退出登录|退出帐号|退出账号|消息\s*个人中心/.test(header) ||
+      all('a[href*="logout"]').length > 0;
+    const hasUserNode = all('.user-info .user-name, .userinfo .username, #top-nav .username, .top-nav .user-name, a[href*="/member/"]').some(el => {
+      if (typeof el.closest !== 'function' || !el.closest('header,nav,#top-nav,.top-nav,.header,.user-info,.userinfo,.site-nav')) return false;
+      const t = text(el);
+      return Boolean(t) && !/^(?:登录|注册|请登录|个人中心|我的点评|消息)$/.test(t);
+    });
+    const cookieStr = typeof document.cookie === 'string' ? document.cookie : '';
+    const hasAuthCookie = /(?:^|;\s*)(?:dper|ua_token)=[^;]{10,}/.test(cookieStr);
+    if (hasLoginBtn) return status('signed_out');
+    if (hasLogout || hasUserNode || slotIsUser || hasAuthCookie) return status('signed_in');
     return status('unknown');
   }
+  if (!/^\/(?:$|shop\/|search\/|[a-z0-9_-]+\/?$|citylist)/i.test(location.pathname) || /^\/(?:member|user|my|order|payment|account|settings|profile)/i.test(location.pathname)) return status('manual');
   const norm = s => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
   const target = norm(name);
   if (!target) return status('manual');

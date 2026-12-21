@@ -371,6 +371,20 @@ pub fn stop(database: &Connection, id: &str, now: i64) -> Result<(), String> {
     Ok(())
 }
 
+pub fn remove(database: &Connection, id: &str) -> Result<(), String> {
+    let active: bool = database.query_row(
+        "SELECT EXISTS(SELECT 1 FROM planning_jobs WHERE id=?1 AND status IN ('queued','running'))",
+        [id],
+        |row| row.get(0),
+    ).map_err(|_| STORAGE)?;
+    if active {
+        return Err("运行中的任务请先停止再删除。".into());
+    }
+    database.execute("DELETE FROM planning_jobs WHERE id=?1", [id]).map_err(|_| STORAGE)?;
+    database.execute("DELETE FROM planning_runs WHERE id=?1", [id]).map_err(|_| STORAGE)?;
+    Ok(())
+}
+
 pub fn pause_imported_jobs(database: &Connection, now: i64) -> Result<(), String> {
     database.execute(
         "UPDATE planning_jobs SET status='stopped',lease_until=NULL,updated_at=MAX(updated_at,?1),error=NULL
@@ -587,5 +601,20 @@ mod tests {
         old_transaction.commit().unwrap();
         assert_eq!(claim(&database, 102 + LEASE_MS).unwrap().unwrap().run["id"], "next");
         assert_eq!(list(&database).unwrap().iter().find(|job| job.id == "first").unwrap().error.as_deref(), Some(TRIP_MISMATCH));
+    }
+
+    #[test]
+    fn remove_deletes_finished_or_stopped_jobs_and_protects_active_jobs() {
+        let database = database();
+        enqueue(&database, &checkpoint("active", "trip-a", 1), None, None, 100).unwrap();
+        enqueue(&database, &checkpoint("done-job", "trip-b", 1), None, None, 101).unwrap();
+        claim(&database, 102).unwrap().unwrap();
+        assert!(remove(&database, "active").is_err());
+        stop(&database, "done-job", 103).unwrap();
+        remove(&database, "done-job").unwrap();
+        assert!(list(&database).unwrap().iter().all(|job| job.id != "done-job"));
+        stop(&database, "active", 104).unwrap();
+        remove(&database, "active").unwrap();
+        assert!(list(&database).unwrap().is_empty());
     }
 }

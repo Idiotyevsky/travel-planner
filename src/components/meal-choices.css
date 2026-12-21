@@ -38,8 +38,108 @@
   background: #fcf3ec;
 }
 
-.meal-head[aria-expanded='true'] svg:last-child {
+.meal-head[aria-expanded='true'] svg:last-child,
+.meal-inline-toggle svg.is-rotated {
   transform: rotate(180deg);
+}
+
+/* Integrated warm-ivory inline restaurant recommendation card */
+.meal-picks.has-inline-pick {
+  margin-top: 6px;
+}
+
+.meal-inline-card {
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #faf6ef;
+  border: 1px solid #eae0d2;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.16s ease;
+}
+
+.meal-inline-card:hover {
+  border-color: #d9c8b4;
+}
+
+.meal-inline-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.meal-inline-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.meal-inline-title strong {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #2c2620;
+}
+
+.meal-inline-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 12px;
+  color: #7c7166;
+}
+
+.meal-inline-reason {
+  margin: 1px 0 0;
+  font-size: 12.5px;
+  color: #4f463e;
+  line-height: 1.55;
+}
+
+.meal-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 3px;
+}
+
+.meal-inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #e2d5c4;
+  background: #ffffff;
+  color: #9e4b2e;
+  font-size: 12px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.meal-inline-toggle:hover:not(:disabled) {
+  border-color: #c8795d;
+  background: #fcf3ec;
+}
+
+.meal-inline-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  color: #6b767c;
+  font-size: 12px;
+  transition: color 0.15s ease;
+}
+
+.meal-inline-nav:hover {
+  color: #1f6091;
 }
 
 .meal-error {
@@ -177,6 +277,47 @@
   gap: 3px;
   color: #b46a34;
   font-weight: 500;
+}
+
+.meal-local-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #faf1e8;
+  border: 1px solid #ead6c3;
+  color: #934f32;
+  font-size: 11.5px;
+}
+
+.meal-web-ref {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #f7f3ec;
+  border: 1px solid #ebe3d6;
+  font-size: 12px;
+  color: #6b6156;
+}
+
+.meal-web-ref-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: #8b5b43;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.meal-web-ref-link:hover {
+  color: #b85b3a;
 }
 
 .meal-reason {

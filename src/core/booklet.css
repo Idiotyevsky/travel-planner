@@ -16,7 +16,7 @@
 
 * {
   box-sizing: border-box;
-  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  font-family: var(--font-serif);
   font-variant-numeric: lining-nums tabular-nums;
 }
 html { scroll-behavior: smooth; }

@@ -1,0 +1,1565 @@
+/* ==========================================================================
+   JourneySections — Sunlit Mediterranean Editorial Aesthetics
+   Distinct visual language for each of the 4 perspectives while preserving
+   warm ivory plaster, travertine hairlines, and 100% pure serif typography.
+   ========================================================================== */
+
+/* ── Shared Subbar & Section Rhythm ─────────────────────────────────────── */
+.visual-plan .med-trip-subbar-inner .med-subbar-left { flex: 1 1 0; }
+.visual-plan .med-trip-subbar-inner .detail-actions { flex: 1 1 0; justify-content: flex-end; }
+.visual-plan .med-trip-subbar-inner .med-subbar-tabs { flex-shrink: 0; }
+.visual-plan .med-day-date,
+.visual-plan .med-meta-line > span:nth-child(2),
+.visual-plan .med-subpage-kicker { font-style: normal; }
+
+.visual-plan .js-page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.visual-plan .js-section {
+  scroll-margin-top: 9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.visual-plan .js-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.visual-plan .js-section-head h2 {
+  margin: 0;
+  font: 600 clamp(19px, 1.5vw, 23px)/1.3 var(--font-display);
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.visual-plan .js-section-head > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.visual-plan .journey-rail-note {
+  color: #a64a28;
+  margin-top: 8px;
+  font-size: 13.5px;
+}
+
+/* ==========================================================================
+   1. 每日行程 · Weather Pill, Inline Ticket Pill & Night-Stay Card
+   ========================================================================== */
+
+.visual-plan .med-day-chapter-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.visual-plan .jw-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.visual-plan .jw-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.visual-plan .jw-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid #e3dacb;
+  background: #faf6ef;
+  color: #4a6856;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.visual-plan .jw-pill:hover {
+  border-color: #c8bfa9;
+  background: #f3ece1;
+}
+
+.visual-plan .jw-pill.is-rainy {
+  background: #eef4f8;
+  border-color: #c7d9e6;
+  color: #1f5a85;
+}
+
+.visual-plan .jw-trend {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--muted);
+  padding-left: 4px;
+  border-left: 1px solid #dfd6c6;
+}
+
+.visual-plan .jw-caret {
+  transition: transform 180ms ease;
+}
+
+.visual-plan .jw-wrap.is-open .jw-caret {
+  transform: rotate(180deg);
+}
+
+.visual-plan .jw-rain-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #e6c6b5;
+  background: #fcf2ec;
+  color: #a34d2e;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.visual-plan .jw-rain-btn:hover {
+  background: #f8e5da;
+}
+
+.visual-plan .jw-panel {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Integrated ticket badge inside sight agenda cards */
+.visual-plan .agenda-ticket-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: #f3ece2;
+  color: #6b5e50;
+  border: 1px solid #e5dacb;
+}
+
+.visual-plan .agenda-ticket-pill.is-reserve {
+  background: var(--terracotta-soft);
+  border-color: #e9c2b0;
+  color: #a84e2d;
+}
+
+.visual-plan .agenda-ticket-pill.is-booked {
+  background: var(--olive-soft);
+  border-color: #c7dbc9;
+  color: #46694a;
+}
+
+.visual-plan .agenda-ticket-pill.is-free {
+  background: #f5f2ec;
+  border-color: #e6dfd4;
+  color: #6f6960;
+}
+
+/* Calm linen night-stay footer card */
+.visual-plan .journey-night-card {
+  margin-top: 18px;
+}
+
+.visual-plan .journey-night-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: #f8f3eb;
+  border: 1px solid #e8dfd2;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.visual-plan .journey-night-btn:hover {
+  background: #f3ece1;
+  border-color: #d6c8b6;
+}
+
+.visual-plan .journey-night-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e7ddd0;
+  color: #8c5a3c;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.visual-plan .journey-night-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.visual-plan .journey-night-text small {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.visual-plan .journey-night-text strong {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.visual-plan .journey-night-btn > svg {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   2. 交通与住宿 · Boarding-Pass Confirmation Slips & Hotel Frame
+   ========================================================================== */
+
+.visual-plan .jt-ticket-stack {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 16px;
+}
+
+.visual-plan .jt-ticket-card {
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  padding: 18px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.visual-plan .jt-ticket-card:hover {
+  border-color: #d6c9b8;
+  box-shadow: 0 8px 24px rgba(31, 45, 58, 0.06);
+}
+
+.visual-plan .jt-ticket-card.is-booked {
+  border-color: #cde0cf;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdfb 100%);
+}
+
+.visual-plan .jt-ticket-card.has-conflict {
+  border-color: #e6beac;
+}
+
+.visual-plan .jt-ticket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.visual-plan .jt-ticket-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.visual-plan .jt-ticket-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.visual-plan .jt-ticket-title h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jt-status-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--sand);
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.visual-plan .jt-status-pill.is-done {
+  background: var(--olive-soft);
+  color: var(--olive);
+}
+
+.visual-plan .jt-status-pill.is-warn {
+  background: var(--terracotta-soft);
+  color: #a84d2c;
+}
+
+.visual-plan .jt-conflict-bar {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #fdf3ee;
+  border: 1px solid #ecd0c2;
+  color: #9e4626;
+  font-size: 12.5px;
+}
+
+.visual-plan .jt-route-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, 0.9fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px;
+}
+
+.visual-plan .jt-endpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.visual-plan .jt-endpoint.is-end {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.visual-plan .jt-date {
+  font-size: 12px;
+  font-family: var(--font-num);
+  color: var(--muted);
+}
+
+.visual-plan .jt-time {
+  font-family: var(--font-num);
+  font-size: clamp(24px, 2.2vw, 31px);
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.visual-plan .jt-station {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+.visual-plan .jt-middle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.visual-plan .jt-service-code {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #f4efe6;
+  color: var(--accent);
+  font-family: var(--font-num);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.visual-plan .jt-track {
+  position: relative;
+  width: 100%;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.visual-plan .jt-track::before,
+.visual-plan .jt-track::after {
+  content: '';
+  position: absolute;
+  top: -2.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid var(--accent);
+}
+
+.visual-plan .jt-track::before { left: 0; }
+.visual-plan .jt-track::after { right: 0; background: var(--accent); }
+
+.visual-plan .jt-fare-class {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.visual-plan .jt-unselected-box {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px dashed #d8cebf;
+  background: #faf7f1;
+}
+
+.visual-plan .jt-unselected-box p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+
+.visual-plan .jt-ticket-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 13px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.visual-plan .jt-price-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.visual-plan .jt-price-summary strong {
+  font-family: var(--font-num);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.visual-plan .jt-price-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--sand);
+  color: var(--muted);
+}
+
+.visual-plan .jt-price-badge.type-page {
+  background: var(--olive-soft);
+  color: var(--olive);
+}
+
+.visual-plan .jt-price-pending {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.visual-plan .jt-ticket-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.visual-plan .jt-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.visual-plan .jt-detail-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #f7fafc;
+}
+
+.visual-plan .jt-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #e3d8c9;
+  background: #faf6ef;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.visual-plan .jt-check-btn:hover {
+  border-color: var(--olive);
+  color: var(--olive);
+}
+
+.visual-plan .jt-check-btn.is-booked {
+  background: var(--olive-soft);
+  border-color: #c5dac7;
+  color: var(--olive);
+  font-weight: 500;
+}
+
+.visual-plan .jt-empty-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: #faf6ef;
+  border: 1px solid var(--rule);
+  color: var(--ink-2);
+}
+
+.visual-plan .jt-empty-card p { margin: 0; font-size: 14px; }
+
+/* Hotel photo framing inside 交通与住宿 */
+.js-section .med-stay-chosen-body:has(.hotel-photo-cover) {
+  display: grid;
+  grid-template-columns: minmax(180px, 28%) 1fr;
+  column-gap: 24px;
+}
+
+.js-section .hotel-photo-cover {
+  grid-row: span 2;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+/* Collapsible Meal Index Card */
+.visual-plan .jm-index-card {
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.visual-plan .jm-index-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 22px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.visual-plan .jm-index-trigger:hover {
+  background: #faf7f1;
+}
+
+.visual-plan .jm-index-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.visual-plan .jm-index-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--terracotta-soft);
+  color: var(--terracotta);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.visual-plan .jm-index-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jm-index-head p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.visual-plan .jm-index-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.visual-plan .jm-index-count {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--sand);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.visual-plan .jm-index-caret {
+  transition: transform 180ms ease;
+}
+
+.visual-plan .jm-index-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.visual-plan .jm-index-list {
+  border-top: 1px solid var(--rule);
+  padding: 6px 12px 10px;
+}
+
+.visual-plan .jm-index-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.visual-plan .jm-index-row:hover {
+  background: #faf6ef;
+}
+
+.visual-plan .jm-index-day {
+  font-family: var(--font-num);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.visual-plan .jm-index-row strong {
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.visual-plan .jm-index-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: #a35334;
+}
+
+.visual-plan .jm-index-status.is-selected {
+  color: var(--olive);
+}
+
+/* ==========================================================================
+   3. 行前准备 · Unified Warm-Ivory Checklist Language
+   ========================================================================== */
+
+.visual-plan .jp-head-badge {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--sand);
+  color: var(--ink-2);
+}
+
+.visual-plan .jp-head-badge.is-todo {
+  background: var(--terracotta-soft);
+  border: 1px solid #ebc6b4;
+  color: #a14a2b;
+}
+
+.visual-plan .jp-head-badge.is-ready {
+  background: var(--olive-soft);
+  border: 1px solid #c7ddc9;
+  color: var(--olive);
+}
+
+.visual-plan .jp-bookings-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.visual-plan .jp-list-card {
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.visual-plan .jp-todo-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  transition: background-color 140ms ease;
+}
+
+.visual-plan .jp-todo-row + .jp-todo-row {
+  border-top: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jp-todo-row:hover {
+  background: #fdfbf7;
+}
+
+.visual-plan .jp-todo-row.is-compact {
+  padding: 12px 18px;
+}
+
+.visual-plan .jp-check-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: #b4a797;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.visual-plan .jp-check-circle:hover {
+  color: var(--olive);
+  background: var(--olive-soft);
+}
+
+.visual-plan .jp-check-circle.is-done {
+  color: var(--olive);
+}
+
+.visual-plan .jp-walkin-dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--sand);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.visual-plan .jp-todo-body {
+  min-width: 0;
+}
+
+.visual-plan .jp-todo-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.visual-plan .jp-todo-top h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jp-todo-row.is-done .jp-todo-top h3 {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: #c8bfb2;
+}
+
+.visual-plan .jp-priority-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--sand);
+  color: var(--ink-2);
+}
+
+.visual-plan .jp-priority-pill.is-high {
+  background: var(--terracotta-soft);
+  color: #a84d2c;
+}
+
+.visual-plan .jp-priority-pill.is-medium {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.visual-plan .jp-todo-meta {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.visual-plan .jp-todo-warn {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #a64a28;
+}
+
+.visual-plan .jp-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #e2d8ca;
+  background: #faf7f1;
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 140ms ease;
+}
+
+.visual-plan .jp-action-btn:hover {
+  border-color: var(--accent);
+  background: #ffffff;
+  color: var(--accent);
+}
+
+.visual-plan .jp-all-done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  background: var(--olive-soft);
+  border: 1px solid #cfe2d0;
+  color: #3f6343;
+  font-size: 14px;
+}
+
+.visual-plan .jp-fold-card {
+  background: #faf7f1;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.visual-plan .jp-fold-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.visual-plan .jp-fold-trigger:hover {
+  background: #f4eee4;
+}
+
+.visual-plan .jp-fold-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.visual-plan .jp-fold-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.visual-plan .jp-fold-caret {
+  color: var(--muted);
+  transition: transform 180ms ease;
+}
+
+.visual-plan .jp-fold-caret.is-open {
+  transform: rotate(180deg);
+}
+
+.visual-plan .jp-fold-body {
+  background: #ffffff;
+  border-top: 1px solid var(--rule);
+}
+
+.visual-plan .jp-unresolved-stay {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #fdf3ee;
+  border: 1px solid #ebd0c1;
+  color: #9e4626;
+  font-size: 13.5px;
+}
+
+.visual-plan .jp-lower-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.visual-plan .jp-surface-card {
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  padding: 20px 22px;
+}
+
+.visual-plan .jp-surface-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jp-surface-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jp-pack-stat {
+  font-family: var(--font-num);
+  font-size: 13px;
+  color: var(--olive);
+  background: var(--olive-soft);
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+
+.visual-plan .jp-packing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px 14px;
+}
+
+.visual-plan .jp-pack-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #faf7f1;
+  border: 1px solid transparent;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.visual-plan .jp-pack-item:hover {
+  background: #f4eee4;
+  border-color: #e6dccd;
+}
+
+.visual-plan .jp-pack-item input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--olive);
+  flex-shrink: 0;
+}
+
+.visual-plan .jp-pack-item.is-checked {
+  background: #f6faf6;
+  color: var(--muted);
+}
+
+.visual-plan .jp-pack-item.is-checked span {
+  text-decoration: line-through;
+  text-decoration-color: #bfc9bf;
+}
+
+.visual-plan .jp-priority-checks {
+  margin-bottom: 14px;
+}
+
+.visual-plan .jp-tips-list {
+  margin: 0;
+  padding: 0 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.visual-plan .jp-muted-empty {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   4. 费用与预算 · Refined Mediterranean Travel Ledger
+   ========================================================================== */
+
+.visual-plan .jb-head-badge {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-family: var(--font-num);
+  background: var(--olive-soft);
+  color: var(--olive);
+  border: 1px solid #cce0ce;
+}
+
+.visual-plan .jb-head-badge.is-over {
+  background: var(--terracotta-soft);
+  color: #a84927;
+  border-color: #ebc3b0;
+}
+
+.visual-plan .jb-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.visual-plan .jb-summary-card,
+.visual-plan .jb-detail-card {
+  background: #ffffff;
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: var(--shadow-sm);
+  padding: 22px 24px;
+}
+
+.visual-plan .jb-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.visual-plan .jb-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.visual-plan .jb-hero-label {
+  display: block;
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.visual-plan .jb-hero-amount {
+  display: block;
+  font-family: var(--font-num);
+  font-size: clamp(32px, 3vw, 42px);
+  font-weight: 600;
+  line-height: 1.08;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.visual-plan .jb-hero-amount.is-over {
+  color: #b24826;
+}
+
+.visual-plan .jb-hero-side {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.visual-plan .jb-hero-side span {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-family: var(--font-num);
+}
+
+.visual-plan .jb-hero-side b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--olive);
+  font-family: var(--font-num);
+}
+
+.visual-plan .jb-hero-side b.is-over {
+  color: #b24826;
+}
+
+.visual-plan .jb-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #efe8dc;
+  overflow: hidden;
+}
+
+.visual-plan .jb-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2d6a94, #4c8bb2);
+  transition: width 280ms ease;
+}
+
+.visual-plan .jb-progress-fill.is-over {
+  background: linear-gradient(90deg, #c96a44, #b54528);
+}
+
+.visual-plan .jb-reserve-note {
+  margin: -8px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.visual-plan .jb-missing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #faf5ec;
+  border: 1px solid #eadcc9;
+  font-size: 13px;
+  color: #7c5637;
+}
+
+.visual-plan .jb-missing-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Horizontal Mediterranean Category Breakdown Bars */
+.visual-plan .jb-breakdown {
+  padding-top: 14px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jb-breakdown-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.visual-plan .jb-breakdown-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jb-breakdown-head span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.visual-plan .jb-bar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.visual-plan .jb-bar-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 98px;
+  align-items: center;
+  gap: 12px;
+}
+
+.visual-plan .jb-bar-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.visual-plan .jb-bar-name i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.visual-plan .jb-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #f2ece2;
+  overflow: hidden;
+}
+
+.visual-plan .jb-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.visual-plan .jb-bar-value {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.visual-plan .jb-bar-value strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jb-bar-value small {
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 28px;
+  text-align: right;
+}
+
+/* 3-Tile Price Confidence Grid */
+.visual-plan .jb-basis-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jb-basis-tile {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: #faf7f1;
+  border: 1px solid #ede5d8;
+}
+
+.visual-plan .jb-basis-tile.is-pending {
+  background: #fdf4ef;
+  border-color: #edd0c0;
+}
+
+.visual-plan .jb-basis-tile dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.visual-plan .jb-basis-tile dd {
+  margin: 4px 0 0;
+  font-family: var(--font-num);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.visual-plan .jb-basis-tile.is-pending dd {
+  color: #a64a28;
+}
+
+.visual-plan .jb-summary-card .payment-budget {
+  padding-top: 12px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jb-summary-card .payment-budget dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.visual-plan .jb-summary-card .payment-budget dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.visual-plan .jb-summary-card .payment-budget dd {
+  margin: 0;
+  font-family: var(--font-num);
+  font-size: 15px;
+}
+
+/* Calm Budget Optimization Bar */
+.visual-plan .jb-save-bar {
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: #faf7f1;
+  border: 1px solid #ebe2d5;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.visual-plan .jb-save-bar.is-over {
+  background: #fdf3ee;
+  border-color: #ebc8b7;
+}
+
+.visual-plan .jb-save-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+
+.visual-plan .jb-save-bar.is-over .jb-save-bar-top {
+  color: #9e4525;
+  font-weight: 500;
+}
+
+.visual-plan .jb-save-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.visual-plan .jb-advisor-link,
+.visual-plan .jb-save-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid #dfd4c5;
+  background: #ffffff;
+  color: var(--accent);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.visual-plan .jb-save-toggle {
+  color: var(--ink-2);
+}
+
+.visual-plan .jb-save-toggle svg.is-open {
+  transform: rotate(180deg);
+}
+
+/* Right Detail Card */
+.visual-plan .jb-detail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jb-detail-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.visual-plan .jb-detail-head span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.visual-plan .jb-detail-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.visual-plan .jb-detail-row {
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jb-detail-row:last-child {
+  border-bottom: 0;
+}
+
+.visual-plan .jb-detail-row > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.visual-plan .jb-detail-row > summary::-webkit-details-marker {
+  display: none;
+}
+
+.visual-plan .jb-detail-row > summary i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.visual-plan .jb-detail-row > summary strong {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.visual-plan .jb-detail-row > summary b {
+  margin-left: auto;
+  font-family: var(--font-num);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.visual-plan .jb-detail-caret {
+  color: var(--muted);
+  transition: transform 180ms ease;
+}
+
+.visual-plan .jb-detail-row[open] .jb-detail-caret {
+  transform: rotate(90deg);
+}
+
+.visual-plan .jb-detail-body {
+  padding: 0 4px 14px 18px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.visual-plan .jb-detail-body p {
+  margin: 0 0 6px;
+}
+
+.visual-plan .jb-detail-body p:last-child {
+  margin-bottom: 0;
+}
+
+.visual-plan .jb-strategy-fold {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.visual-plan .jb-strategy-fold > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px;
+  font-size: 13.5px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.visual-plan .jb-strategy-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.visual-plan .jb-strategy-fold[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+/* ── Responsive Breakpoints ─────────────────────────────────────────────── */
+@media (max-width: 1200px) {
+  .visual-plan .med-trip-subbar-inner .detail-actions { flex: 0 0 auto; }
+  .visual-plan .med-trip-subbar-inner .med-subbar-tabs { flex-shrink: 1; }
+}
+
+@media (max-width: 960px) {
+  .visual-plan .jb-layout,
+  .visual-plan .jp-lower-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .visual-plan .jt-ticket-stack {
+    grid-template-columns: 1fr;
+  }
+  .visual-plan .jt-route-grid {
+    grid-template-columns: 1fr auto 1fr;
+    gap: 8px;
+  }
+  .js-section .med-stay-chosen-body:has(.hotel-photo-cover) {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .visual-plan .jp-todo-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .visual-plan .jp-todo-actions {
+    grid-column: 2;
+  }
+  .visual-plan .jm-index-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .visual-plan .jm-index-day {
+    grid-column: 1 / -1;
+  }
+  .visual-plan .jb-bar-row {
+    grid-template-columns: 76px minmax(0, 1fr) 84px;
+    gap: 8px;
+  }
+  .visual-plan .jb-basis-grid {
+    grid-template-columns: 1fr;
+  }
+}

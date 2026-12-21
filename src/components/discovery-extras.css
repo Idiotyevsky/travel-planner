@@ -106,28 +106,51 @@
 .explore-actions button[aria-pressed=true] {color:#285844;background:#e0eee5;border-color:#8db8a3;font-weight:700}
 .explore-actions button:nth-child(3)[aria-pressed=true] {color:#904932;background:#fae7dc;border-color:#dfb89e}
 .explore-actions .explore-read {display:flex;align-items:center;gap:6px;border:none;color:var(--accent);margin-left:auto;padding-inline:5px}
-.explore-side {position:sticky;top:84px;max-height:calc(100dvh - 100px);display:flex;flex-direction:column;grid-template-columns:minmax(0,1fr);gap:13px;border:1px solid var(--hair);background:#fffefa;padding:20px;border-radius:18px;font-size:14px}
-.explore-side-content {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-height:0;overflow-y:auto;scrollbar-width:thin;padding:3px 6px 3px 3px}
-.explore-side>.explore-next {flex:none;padding-bottom:12px;border-bottom:1px solid var(--hair)}
-.explore-side>[role=status] {max-height:72px;overflow:auto}
-.explore-side .atlas-capacity {display:grid;gap:6px;padding:0;border:none;background:transparent;font-size:14px}
-.explore-side .atlas-capacity progress {width:100%}
-.explore-side .atlas-capacity small {display:block;font-size:13px}
-.explore-side .atlas-capacity details {font-size:13px}
-.explore-basket {min-width:0}
-.explore-basket button:first-child {overflow-wrap:anywhere}
-.explore-basket div {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:5px 0;border-bottom:1px solid var(--hair)}
-.explore-basket small {font-size:13px;color:var(--leaf)}
-.explore-basket button {color:var(--ink);font-size:15px}
-.explore-add {display:flex;align-items:center;gap:8px}
-.explore-add input {flex:1}
-.explore-add button {display:flex;padding:8px;color:var(--leaf)}
-.explore-ask {border-top:1px solid var(--hair);padding-top:14px}
-.explore-ask h4 {font-size:16px;margin:0 0 8px}
-.explore-ask p {font-size:14px;line-height:1.75;margin:6px 0 12px}
-.explore-ask form {display:grid;gap:6px}
-.explore-ask form button {display:flex;align-items:center;gap:4px;justify-self:end;color:var(--accent)}
-.explore-ask textarea {width:100%;resize:vertical;min-height:72px}
+.explore-side {position:sticky;top:84px;max-height:calc(100dvh - 100px);display:flex;flex-direction:column;gap:14px;border:1px solid var(--hair);background:#fffefa;padding:20px;border-radius:18px;font-size:14px;box-shadow:0 6px 22px rgba(45,38,28,.04)}
+.explore-side-head {display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.explore-side-head h3 {font:600 20px/1.35 var(--font-display);margin:0;color:var(--ink)}
+.explore-side-city {font-size:12px;color:var(--dim);background:#f3ede2;padding:2px 9px;border-radius:999px}
+.explore-side-status {font-size:13px;color:var(--dim);display:flex;align-items:center;justify-content:space-between;gap:8px;max-height:72px;overflow:auto}
+.explore-side-content {display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;scrollbar-width:thin;padding:2px 4px 2px 1px;flex:1}
+.explore-side>.explore-next {flex:none;padding-top:14px;border-top:1px solid var(--hair)}
+.explore-side .atlas-capacity {display:flex;flex-direction:column;gap:7px;padding:12px 14px;border:1px solid #ebe3d5;border-radius:12px;background:#faf6ee;font-size:13px}
+.atlas-cap-top,.atlas-cap-foot {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.atlas-cap-status {font-size:13.5px;font-weight:600;color:var(--leaf)}
+.atlas-capacity[data-over=true] .atlas-cap-status {color:var(--clay)}
+.atlas-cap-hours {font-size:12.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+.explore-side .atlas-capacity progress {width:100%;height:5px}
+.atlas-cap-foot {font-size:12.5px;color:var(--dim)}
+.atlas-cap-assist {border:0;background:transparent;padding:0;font:inherit;font-size:12.5px;color:var(--accent);cursor:pointer}
+.atlas-cap-assist:hover {text-decoration:underline}
+.pick-advice-actions {display:flex;align-items:center;gap:10px;margin-top:4px}
+.explore-basket-groups {display:flex;flex-direction:column;gap:12px}
+.explore-basket-group {display:flex;flex-direction:column;gap:7px}
+.explore-basket-label {font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--dim)}
+.explore-basket-label.is-must {color:var(--clay)}
+.explore-basket-label.is-wish {color:var(--leaf)}
+.explore-chip-list {display:flex;flex-wrap:wrap;gap:6px}
+.explore-chip {display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:4px 8px 4px 11px;border-radius:999px;border:1px solid var(--hair);background:#faf7f1;transition:border-color 140ms ease}
+.explore-chip.is-must {background:#fbf0e8;border-color:#e9c7b5}
+.explore-chip.is-wish {background:#edf5f0;border-color:#c6ddd0}
+.explore-chip-name {border:0;background:transparent;padding:0;font:inherit;font-size:13px;line-height:1.4;color:var(--ink);cursor:pointer;text-align:left;overflow-wrap:anywhere}
+.explore-chip-name:hover {color:var(--clay)}
+.explore-chip-del {border:0;background:transparent;padding:2px;display:inline-flex;align-items:center;color:var(--dim);cursor:pointer;border-radius:999px}
+.explore-chip-del:hover {color:var(--clay);background:rgba(0,0,0,.05)}
+.explore-basket-empty {margin:2px 0;font-size:13px;color:var(--dim);line-height:1.6}
+.explore-side-notes {display:flex;flex-direction:column;gap:4px}
+.explore-dropped {font-size:12.5px;color:var(--dim)}
+.explore-dropped summary {cursor:pointer}
+.explore-dropped-list {display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px}
+.explore-add {display:flex;align-items:center;gap:6px}
+.explore-add input {flex:1;padding:7px 11px;font-size:13px}
+.explore-add button {display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:10px;border:1px solid #dcd8cd;background:#faf6ef;color:var(--leaf)}
+.explore-add button:hover:not(:disabled) {background:#eef4ee;border-color:#9bbca9}
+.explore-ask-fold {border-top:1px solid var(--hair);padding-top:10px}
+.explore-ask-fold summary {font-size:13px;color:var(--dim);cursor:pointer;user-select:none}
+.explore-ask-fold[open] summary {color:var(--ink);margin-bottom:8px}
+.explore-ask-form {display:grid;gap:6px}
+.explore-ask-form textarea {width:100%;resize:vertical;min-height:62px;font:inherit;font-size:13px;line-height:1.55;background:#fffefa;border:1px solid #dcd8cd;border-radius:10px;padding:8px 10px;color:var(--ink)}
+.explore-ask-form button {border:0;background:transparent;cursor:pointer;font:inherit;font-size:13px;display:inline-flex;align-items:center;gap:4px;justify-self:end;color:var(--accent);padding:2px 0}
 .explore-next {display:grid;gap:8px}
 .explore-next button {justify-content:center;white-space:normal;overflow-wrap:anywhere;min-width:0}
 .explore-stay-nav .explore-next {margin-top:24px;display:flex;flex-wrap:wrap;justify-content:flex-end}

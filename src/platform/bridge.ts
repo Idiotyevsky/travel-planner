@@ -1,5 +1,5 @@
 import { planningWorkRemaining } from '../core/planning-context';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Operation, SavedTrip, Settings } from '../core/types';
 import { apiRunSchema, type ApiRun } from '../core/api-usage';
 import type { PlanningRun } from '../core/planning-run';
@@ -92,6 +92,8 @@ export type EditableSettings = Pick<
   | 'searchEnabled'
   | 'searchProvider'
   | 'apiPolicy'
+  | 'editorialStyle'
+  | 'editorialStyleNote'
 >;
 export const saveSettings = (
   settings: EditableSettings,
@@ -265,4 +267,44 @@ export async function assistantBrowserScreenshot(): Promise<{ supported: boolean
 export async function assistantBrowserSetMode(mode: AssistantBrowserMode, title?: string): Promise<{ open: boolean; visible: boolean; mode: string }> {
   if (!desktop) return { open: false, visible: false, mode: 'closed' };
   return bridge('assistant_browser_set_mode', { mode, title });
+}
+
+type ChatFragment = {choices?:{finish_reason?:string;delta?:{content?:string;reasoning_content?:string;
+  tool_calls?:{index:number;id?:string;function?:{name?:string;arguments?:string}}[]}}[];error?:unknown};
+
+export function chatCollector(onText:(text:string)=>void) {
+  let content='',reasoning='',finish='',failed=false;
+  const calls:{id:string;type:'function';function:{name:string;arguments:string}}[]=[];
+  return {
+    push(part:ChatFragment) {
+      if(part.error)failed=true;
+      const first=part.choices?.[0], d=first?.delta;
+      if(first?.finish_reason)finish=first.finish_reason;
+      if(d?.content){content+=d.content;onText(content);}
+      reasoning+=d?.reasoning_content||'';
+      for(const chunk of d?.tool_calls||[]){
+        if(!Number.isInteger(chunk.index)||chunk.index<0||chunk.index>32){failed=true;continue;}
+        const call=calls[chunk.index]??={id:'',type:'function',function:{name:'',arguments:''}};
+        if(chunk.id)call.id=chunk.id;
+        call.function.name+=chunk.function?.name||'';
+        call.function.arguments+=chunk.function?.arguments||'';
+      }
+    },
+    result(){
+      if(!finish||failed)throw Error('模型回复未完成');
+      return {choices:[{finish_reason:finish,message:{role:'assistant',content,reasoning_content:reasoning||undefined,tool_calls:calls.length?calls:undefined}}]};
+    },
+  };
+}
+export async function streamCounselChat(payload:unknown,signal:AbortSignal,onText:(text:string)=>void){
+  if(!desktop)return request('chat',payload,signal);
+  signal.throwIfAborted();
+  const collector=chatCollector(onText);
+  const channel=new Channel<ChatFragment>();
+  channel.onmessage=part=>{if(!signal.aborted)collector.push(part);};
+  try {
+    const raw=await invoke<{streamed?:boolean}>('api_request',{operation:'chat',payload:{...sanitizeWellFormedValue(payload as object),stream:true},chatEvents:channel});
+    signal.throwIfAborted();
+    return raw.streamed?collector.result():raw;
+  } catch(e){signal.throwIfAborted();throw bridgeError(e);}
 }

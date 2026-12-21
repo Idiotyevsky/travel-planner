@@ -1,11 +1,48 @@
 use reqwest::Url;
 use serde_json::{json, Value};
-use tauri::{webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::{fs, path::PathBuf};
+use tauri::{webview::NewWindowResponse, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tokio::{sync::Mutex, time::{sleep, Duration, Instant}};
 
 pub struct Dianping(pub Mutex<()>);
 const LABEL: &str = "dianping-restaurant";
 const HOME: &str = "https://www.dianping.com/";
+
+fn profile_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_local_data_dir().map_err(|_| "无法打开本机目录")?.join("dianping-webview"))
+}
+
+fn status_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_local_data_dir().map_err(|_| "无法打开本机目录")?.join("dianping-session.json"))
+}
+
+fn read_cached_status(app: &AppHandle) -> Result<Value, String> {
+    let has_profile = profile_dir(app)?.is_dir();
+    let saved = fs::read_to_string(status_file(app)?).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let now = crate::research::chrono_time();
+    let prior = saved.as_ref().and_then(|v| v["status"].as_str()).filter(|s| ["signed_in", "signed_out", "takeover", "restricted", "unknown"].contains(s));
+    let checked_at = saved.as_ref().and_then(|v| v["checkedAt"].as_str()).filter(|v| v.parse::<u64>().is_ok());
+    let fresh = checked_at.and_then(|v| v.parse::<u64>().ok()).zip(now.parse::<u64>().ok()).is_some_and(|(c, n)| c <= n && n - c < 300);
+    Ok(json!({
+        "status": if !has_profile { "not_connected" } else { prior.unwrap_or("unchecked") },
+        "checkedAt": if has_profile { checked_at } else { None },
+        "stale": !has_profile || !fresh,
+    }))
+}
+
+fn save_cached_status(app: &AppHandle, status: &str) -> Result<Value, String> {
+    let response = json!({
+        "status": status,
+        "checkedAt": crate::research::chrono_time(),
+        "stale": false,
+    });
+    if let Ok(path) = status_file(app) {
+        if let Ok(bytes) = serde_json::to_vec(&response) {
+            let _ = fs::write(path, bytes);
+        }
+    }
+    Ok(response)
+}
 
 fn allowed(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
@@ -26,11 +63,11 @@ fn show(app: &AppHandle, automatic: bool) -> Result<WebviewWindow,String> {
         let _ = w.set_focus();
         return Ok(w);
     }
-    let profile = app.path().app_local_data_dir().map_err(|_| "无法打开本机目录")?.join("dianping-webview");
+    let profile = profile_dir(app)?;
     if automatic && !profile.is_dir() { return Err("请先在设置中打开大众点评并登录".into()); }
-    std::fs::create_dir_all(&profile).map_err(|_| "无法创建大众点评登录目录")?;
+    fs::create_dir_all(&profile).map_err(|_| "无法创建大众点评登录目录")?;
     let handle = app.clone();
-    WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(Url::parse(HOME).unwrap()))
+    let window = WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(Url::parse(HOME).unwrap()))
         .title("拾途 · 大众点评 ｜ 请在此窗口登录或验证，完成后回到拾途")
         .visible(!automatic).focused(!automatic).skip_taskbar(automatic)
         .data_directory(profile).inner_size(1160.,800.)
@@ -41,7 +78,18 @@ fn show(app: &AppHandle, automatic: bool) -> Result<WebviewWindow,String> {
             }
             NewWindowResponse::Deny
         })
-        .build().map_err(|_|"无法启动大众点评窗口".into())
+        .build().map_err(|_|"无法启动大众点评窗口".to_string())?;
+    if !automatic {
+        let emit_app = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                if let Some(main) = emit_app.get_webview_window("main") {
+                    let _ = main.emit("dianping-login-closed", ());
+                }
+            }
+        });
+    }
+    Ok(window)
 }
 
 // Each automatic lookup starts in a clean document with the shared on-device profile.
@@ -59,12 +107,25 @@ impl Drop for PlanningWindow {
 #[tauri::command]
 pub async fn dianping_page(app: AppHandle, action: String, city: Option<String>, name: Option<String>, run_id: Option<String>) -> Result<Value,String> {
     if crate::background_qa::settings(&app).is_some() { return Err("隔离验收停用大众点评窗口".into()); }
+    if action == "status" {
+        return read_cached_status(&app);
+    }
     let state = app.state::<Dianping>();
-    let _guard = state.0.try_lock().map_err(|_| "正在核对另一家门店，请稍后重试")?;
+    let _guard = state.0.try_lock().map_err(|_| "正在查阅大众点评，请稍后重试")?;
+    if action == "check" {
+        if let Some(existing) = app.get_webview_window(LABEL) {
+            return check_session_on(&app, existing, false).await;
+        }
+        if !profile_dir(&app)?.is_dir() {
+            return read_cached_status(&app);
+        }
+        let temp = show(&app, true)?;
+        return check_session_on(&app, temp, true).await;
+    }
     let automatic = action == "plan" || action == "discover";
     let window = match action.as_str() {
         "open" | "search" | "plan" | "discover" => show(&app, automatic)?,
-        "check" | "continue" => app.get_webview_window(LABEL).ok_or("请先打开大众点评窗口")?,
+        "continue" => app.get_webview_window(LABEL).ok_or("请先打开大众点评窗口")?,
         _ => return Err("未知操作".into()),
     };
     if action == "open" { return Ok(json!({"status":"opened"})); }
@@ -155,6 +216,52 @@ pub async fn dianping_page(app: AppHandle, action: String, city: Option<String>,
     }
     if let Some(seen) = takeover_seen { return Ok(seen); }
     Ok(last)
+}
+
+/// Boolean-only check against WebView2's native cookie store (includes HttpOnly `dper`).
+/// Never logs, stores, or returns cookie values.
+async fn has_dianping_auth_cookie(window: &WebviewWindow) -> bool {
+    let w = window.clone();
+    tokio::task::spawn_blocking(move || {
+        let Ok(url) = Url::parse(HOME) else { return false; };
+        let Ok(cookies) = w.cookies_for_url(url) else { return false; };
+        cookies.iter().any(|c| c.name() == "dper" && c.value().trim().len() >= 16)
+    })
+    .await
+    .unwrap_or(false)
+}
+
+async fn check_session_on(app: &AppHandle, window: WebviewWindow, destroy_after: bool) -> Result<Value, String> {
+    let _cleanup = PlanningWindow(destroy_after.then(|| window.clone()), None);
+    let started = Instant::now();
+    let mut status = "unknown".to_string();
+    let mut stable = 0u8;
+    let args = json!({"phase":"check","city":"","name":"","expectedPath":null,"expectedReviews":null,"discover":false});
+    let script = format!("({})({})", include_str!("browser/dianping.js"), args);
+    while started.elapsed() < Duration::from_secs(16) {
+        sleep(Duration::from_millis(650)).await;
+        let Ok(value) = crate::research::evaluate(&window, &script).await else { continue; };
+        let Some(current) = value["status"].as_str() else { continue; };
+        if matches!(current, "restricted" | "takeover") {
+            return save_cached_status(app, current);
+        }
+        if matches!(current, "signed_in" | "signed_out" | "unknown") {
+            if current == status { stable = stable.saturating_add(1); } else { stable = 0; }
+            status = current.to_string();
+            let min_wait = if status == "signed_out" { 5 } else { 2 };
+            if status != "unknown" && stable >= 1 && started.elapsed() >= Duration::from_secs(min_wait) {
+                break;
+            }
+            // Page loaded cleanly with no login prompt or risk wall; confirm via HttpOnly `dper` cookie.
+            if status == "unknown" && stable >= 2 && started.elapsed() >= Duration::from_secs(3)
+                && has_dianping_auth_cookie(&window).await
+            {
+                status = "signed_in".to_string();
+                break;
+            }
+        }
+    }
+    save_cached_status(app, &status)
 }
 
 #[cfg(test)]

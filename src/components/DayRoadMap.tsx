@@ -32,11 +32,10 @@ function useDirections(trip: SavedTrip, queries: DirectionQuery[], revision: num
   return { busy, error, run };
 }
 
-export default function DayRoadMap({ trip, dayIndex, onLocate, onSynthesizeRouteGuide, embedded = false, externalSelected, onSelectStop }: { trip: SavedTrip; dayIndex: number; onDayChange: (index: number) => void; onActivity: (item: TravelPlan['days'][number]['items'][number], date: string) => void; onLocate?: LocatePlaces; onSynthesizeRouteGuide?: (dayIndex: number) => Promise<void>; embedded?: boolean; externalSelected?: string; onSelectStop?: (key: string) => void }) {
+export default function DayRoadMap({ trip, dayIndex, onLocate, embedded = false, externalSelected, onSelectStop }: { trip: SavedTrip; dayIndex: number; onDayChange: (index: number) => void; onActivity: (item: TravelPlan['days'][number]['items'][number], date: string) => void; onLocate?: LocatePlaces; embedded?: boolean; externalSelected?: string; onSelectStop?: (key: string) => void }) {
   const [scope, setScope] = useState<'day' | 'journey'>('day'), [mode, setMode] = useState<RouteMode | 'auto'>('auto');
   const [mapView, setMapView] = useState<'schematic' | 'amap'>('schematic');
   const [hasAmapKey, setHasAmapKey] = useState<boolean | null>(null);
-  const [synthesizing, setSynthesizing] = useState(false), [synthError, setSynthError] = useState('');
   const [selected, setSelected] = useState<string>();
   const activeSelected = externalSelected ?? selected;
   const [queryRevision, setQueryRevision] = useState(0);
@@ -97,13 +96,6 @@ export default function DayRoadMap({ trip, dayIndex, onLocate, onSynthesizeRoute
       legs: saved.legs.map((leg, idx) => ({ ...leg, steps: leg.steps?.length ? leg.steps : fallback.legs[idx]?.steps })),
     };
   }, [trip, day, dayIndex, scope, stops, legs, serviceCount]);
-  const triggerSynthesize = async () => {
-    if (!onSynthesizeRouteGuide || synthesizing || scope !== 'day') return;
-    setSynthesizing(true); setSynthError('');
-    try { await onSynthesizeRouteGuide(dayIndex); }
-    catch (error) { setSynthError(error instanceof Error ? error.message : '图解更新失败，请稍后重试'); }
-    finally { setSynthesizing(false); }
-  };
   const focus = (key: string) => {
     setSelected(key);
     onSelectStop?.(key);
@@ -144,7 +136,7 @@ export default function DayRoadMap({ trip, dayIndex, onLocate, onSynthesizeRoute
         </button>
       </div>
     </div>
-    {(locations.error || directions.error || synthError) && <p className="map-inline-error" role="alert">{locations.error || directions.error || synthError}</p>}
+    {(locations.error || directions.error) && <p className="map-inline-error" role="alert">{locations.error || directions.error}</p>}
     <div className="med-map-canvas-fill">
       {mapView === 'schematic' && stops.length > 0 && dayGuide ? (
         <RouteSchematic
@@ -153,9 +145,6 @@ export default function DayRoadMap({ trip, dayIndex, onLocate, onSynthesizeRoute
           guide={dayGuide}
           selected={activeSelected}
           onSelect={focus}
-          onSynthesize={scope === 'day' && onSynthesizeRouteGuide ? () => void triggerSynthesize() : undefined}
-          synthesizing={synthesizing}
-          canSynthesize={scope === 'day' && !!onSynthesizeRouteGuide && stops.length >= 2}
         />
       ) : markers.length ? <PlaceMap markers={markers} routes={records} selected={activeSelected} onSelect={focus}/> : <div className="med-map-empty"><Compass size={22}/><p>{locations.busy ? '正在查询坐标…' : hasAmapKey === false ? '在「设置」中配置高德密钥即可开启实景地图。' : '暂无地图坐标。'}</p></div>}
     </div>

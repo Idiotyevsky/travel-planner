@@ -1,6 +1,5 @@
 import { selectedHotel, hotelPropertyName } from './core/hotels';
 import { planningWorkRemaining } from './core/planning-context';
-import { generateTripRouteGuides } from './core/route-guide-agent';
 import { runTravelAdvisorTurn, type AdvisorMessage, type AdvisorProgress, type AdvisorRunController } from './core/travel-advisor-agent';
 import { applyPreferences, preferenceHints, recordPreferenceUse, observeStay } from './core/travel-preferences';
 import { loadTravelerMemory } from './core/traveler-memory';
@@ -11,10 +10,7 @@ import { compareOneMeal } from './core/dining-agent';
 import { plannedDirections } from './core/map-plan';
 import { directionKey, fetchDirection } from './core/directions';
 import { tripBookletHtml, type BookletOptions } from './core/export-booklet';
-import AdvisorDrawer from './components/AdvisorDrawer';
 import AssistantBrowserBar from './components/AssistantBrowserBar';
-import CounselingRoom from './components/CounselingRoom';
-import FootprintsView from './components/FootprintsView';
 import { footprintStats, loadFootprints } from './core/travel-footprints';
 import { planningRunSummary, type PlanningRunSummary } from './core/planning-run-summary';
 import SectionMasthead from './components/SectionMasthead';
@@ -23,31 +19,42 @@ import { auxiliaryTitle, executeAuxiliaryTask, newAuxiliaryRun } from './core/au
 import type { AuxiliaryTaskInput } from './core/auxiliary-task-schema';
 import type { GeographyTaskInput } from './core/geography-task';
 import { eligiblePlanningReuse, planningFingerprint, type ConfirmedPlanBase } from './core/planning-steps';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { reveal } from './components/motion';
-import { ArrowLeft, ArrowRight, Check, FileDown, FolderHeart, LoaderCircle, Plus, Search, Trash2, X } from 'lucide-react';
-import Planner, { type PlannerStep } from './components/Planner';
-import BookingWorkbench from './components/BookingWorkbench';
-import PlanView, { planTotal } from './components/PlanView';
-import SettingsView from './components/SettingsView';
-import ResearchView from './components/ResearchView';
-import AdjustmentProposal from './components/AdjustmentProposal';
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, FileDown, FolderHeart, LoaderCircle, Plus, Search, Trash2, X } from 'lucide-react';
+import type { PlannerStep } from './components/Planner';
 import DetailDrawer from './components/DetailDrawer';
-import TripDraftList from './components/TripDraftList';
-import TripRecoveryDrawer from './components/TripRecoveryDrawer';
-import TripVersionHistory from './components/TripVersionHistory';
+import { TripDraftCard } from './components/TripDraftList';
 import TravelHome, { TravelBrand, TravelStartup, type RecentTravel } from './components/TravelHome';
-import PlanningTasks from './components/PlanningTasks';
 import { approvePlanningProposal } from './core/adjustment-proposal';
 import { assertLocalScheduleReview, buildLocalScheduleProposal } from './core/local-schedule';
 import { assertTransportSelectionReview, buildTransportSelectionProposal } from './core/transport-schedule-solver';
 import { assertTicketSelectionReview, buildTicketSelectionProposal } from './core/ticket-selection';
 import { sameJson } from './core/scoped-trip-change';
-import type { AdjustmentRequest, BookingSelection, LocalScheduleEdit, Progress, ResearchEvent, SavedTrip, Settings, Source, TransportSelection, TripDraft } from './core/types';
-import { emptyDraft, localDate } from './core/types';
+import { budgetKnownAmount, emptyDraft, localDate, type AdjustmentRequest, type BookingSelection, type LocalScheduleEdit, type Progress, type ResearchEvent, type SavedTrip, type Settings, type Source, type TransportSelection, type TravelPlan, type TripDraft } from './core/types';
+import { dateNumber } from './core/dates';
+import { preparationBookings } from './components/JourneySections';
 import { demoTrip } from './core/demo';
 import { extractRequirements } from './core/agent';
-import { draftErrors } from './core/validation';
+import { draftErrors, estimatedTotal } from './core/validation';
+
+const AdvisorDrawer = lazy(() => import('./components/AdvisorDrawer'));
+const CounselingRoom = lazy(() => import('./components/CounselingRoom'));
+const FootprintsView = lazy(() => import('./components/FootprintsView'));
+const Planner = lazy(() => import('./components/Planner'));
+const BookingWorkbench = lazy(() => import('./components/BookingWorkbench'));
+const PlanView = lazy(() => import('./components/PlanView'));
+const SettingsView = lazy(() => import('./components/SettingsView'));
+const ResearchView = lazy(() => import('./components/ResearchView'));
+const AdjustmentProposal = lazy(() => import('./components/AdjustmentProposal'));
+const TripRecoveryDrawer = lazy(() => import('./components/TripRecoveryDrawer'));
+const TripVersionHistory = lazy(() => import('./components/TripVersionHistory'));
+const PlanningTasks = lazy(() => import('./components/PlanningTasks'));
+
+const planTotal = (plan: TravelPlan) =>
+  plan.budget.every(item => item.amount === null && budgetKnownAmount(item) === 0)
+    ? '待查'
+    : `${money(estimatedTotal(plan))}${plan.budget.some(item => item.amount === null) ? '（部分待查）' : ''}`;
 import { applyScopedHotelAdoption } from './core/hotel-adoption';
 import {
   applySearchedHotelsToTrip,
@@ -78,7 +85,7 @@ import { TripCommits, setPackedItem } from './core/trip-commits';
 import { commitPlanningSubmission, planningBase, planningTripId, prepareTripWrite, stagePlanningSubmission } from './core/planning-submission';
 import { planningProviderReplay } from './core/planning-provider-responses';
 import { executeHotelReviewTask, executePlanningTask, restorePlanningWork, stagePlanningResult } from './core/planning-task';
-import { enqueuePlanningJob, listPlanningJobs, listenPlanningJobs, listenPlanningProgress, listenWorkerError, readPlanningEvents, runningJob, stopPlanningJob, type PlanningJob } from './platform/planning-jobs';
+import { deletePlanningJob, enqueuePlanningJob, listPlanningJobs, listenPlanningJobs, listenPlanningProgress, listenWorkerError, readPlanningEvents, runningJob, stopPlanningJob, type PlanningJob } from './platform/planning-jobs';
 import { editBookingLedger } from './core/booking-payments';
 import { tripBudgetOverview } from './core/trip-budget';
 import { money } from './components/format';
@@ -93,8 +100,23 @@ type AuxiliaryWaiter = { observed: boolean; progress?: (detail: string) => void;
 function historyBudget(trip: SavedTrip) {
   if (!trip.draft.budgetHardLimit) return `预计 ${planTotal(trip.plan)}`;
   const budget = tripBudgetOverview(trip);
-  if (!budget.hasKnownAmount) return '费用待估算';
+  if (!budget.hasKnownAmount) return '待查';
   return `${budget.unknownCosts ? '已知下限' : '预计'} ${money(budget.amount)}`;
+}
+
+function tripLifecycle(trip: SavedTrip, today: string) {
+  const { startDate, endDate } = trip.draft;
+  const dayMs = 86_400_000;
+  if (startDate && endDate && startDate <= today && today <= endDate) {
+    const dayNum = Math.max(1, Math.floor((dateNumber(today) - dateNumber(startDate)) / dayMs) + 1);
+    return { phase: 'ongoing' as const, label: '进行中', detail: `第 ${dayNum} 天`, order: 0 };
+  }
+  if (startDate && startDate > today) {
+    const daysUntil = Math.max(1, Math.round((dateNumber(startDate) - dateNumber(today)) / dayMs));
+    const detail = daysUntil === 1 ? '明天出发' : daysUntil <= 60 ? `${daysUntil} 天后出发` : '';
+    return { phase: 'upcoming' as const, label: '待出发', detail, order: 1 };
+  }
+  return { phase: 'past' as const, label: '已结束', detail: '', order: 2 };
 }
 
 function isStaleSpecError(error: unknown) {
@@ -123,6 +145,21 @@ export default function App() {
   const [bootAttempt, setBootAttempt] = useState(0);
   const [slowBoot, setSlowBoot] = useState(false);
   const skipBoot = useRef(false);
+  const [splashMinElapsed, setSplashMinElapsed] = useState(false);
+  const [splashPhase, setSplashPhase] = useState<'playing' | 'exiting' | 'done'>('playing');
+
+  useEffect(() => {
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const timer = window.setTimeout(() => setSplashMinElapsed(true), reduced ? 120 : 940);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (boot !== 'ready' || !splashMinElapsed || splashPhase !== 'playing') return;
+    setSplashPhase('exiting');
+    const timer = window.setTimeout(() => setSplashPhase('done'), 360);
+    return () => window.clearTimeout(timer);
+  }, [boot, splashMinElapsed, splashPhase]);
   function setPage(next: Page) {
     if (currentPage.current === next) return;
     pageScroll.current[currentPage.current] = window.scrollY;
@@ -237,9 +274,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!desktop || boot !== 'ready') return;
+    if (!desktop || boot !== 'ready' || splashPhase !== 'done') return;
     let disposed = false;
     let cursor: number | undefined;
+    let initialSync = true;
     let observedJob: string | undefined;
     let readWarning = false;
     let reading = Promise.resolve();
@@ -252,7 +290,10 @@ export default function App() {
         const job = jobs.find(value => value.id === nativeJob.current);
         if (job) observedJob = job.id;
         const finished = job && !runningJob(job);
-        const readTrips = finished || changes.resetRequired || changes.events.some(event => event.kind === 'trip_committed' || event.kind === 'trip_deleted');
+        const firstRun = initialSync;
+        initialSync = false;
+        // Boot already loaded the trip catalog; skip redundant full trip reload on the initial cursor sync.
+        const readTrips = finished || (!firstRun && changes.resetRequired) || changes.events.some(event => event.kind === 'trip_committed' || event.kind === 'trip_deleted');
         const readRuns = finished || changes.resetRequired || changes.events.some(event => ['queued', 'claimed', 'stopped', 'finished', 'run_removed', 'checkpoint'].includes(event.kind));
         const historyAtStart = tripStore.current;
         const [history, runs] = await Promise.all([readTrips ? loadTripCatalog() : null, readRuns ? loadPlanningRunSummaries() : null]);
@@ -334,7 +375,7 @@ export default function App() {
     const poll = setInterval(refresh, 2500);
     refresh();
     return () => { disposed = true; clearInterval(poll); void events.then(unlisten => unlisten()).catch(() => {}); void workerErrors.then(unlisten => unlisten()).catch(() => {}); void progress.then(unlisten => unlisten()).catch(() => {}); };
-  }, [boot]);
+  }, [boot, splashPhase]);
 
   useEffect(() => {
     let active = true;
@@ -622,7 +663,7 @@ export default function App() {
     if (fromEditor) {
       const project = await projectEditor.confirm();
       recordPreferenceUse(draft);
-      if (!project.confirmedSpecVersion || project.hasDraftChanges) throw new Error('需求刚刚发生了变化，请核对后再开始规划。');
+      if (!project.confirmedSpecVersion || project.hasDraftChanges) throw new Error('需求刚刚发生了变化，请确认后再开始规划。');
       requirements = project.draft;
       binding = { tripId: project.id, specVersion: project.confirmedSpecVersion };
       previous = project.planRevision === null ? undefined : await readLatestTrip(project.id);
@@ -630,7 +671,7 @@ export default function App() {
       if (previous) {
         const current = await loadTripProject(project.id);
         if (!current || current.confirmedSpecVersion !== project.confirmedSpecVersion || current.planRevision !== project.planRevision || current.hasDraftChanges) {
-          throw new Error('旅行需求或当前方案刚刚更新，请重新核对后开始规划。');
+          throw new Error('旅行需求或当前方案刚刚更新，请确认后再开始规划。');
         }
         if (project.planRevision !== null && project.planSpecVersion !== null && project.planSpecVersion < project.confirmedSpecVersion) {
           confirmedBase = { planRevision: project.planRevision, specVersion: project.planSpecVersion };
@@ -650,7 +691,7 @@ export default function App() {
     const tripId = run.tripId = planningTripId(run) || crypto.randomUUID();
     let base: string | null;
     try { base = planningBase(run, tripStore.current.find(trip => trip.id === tripId)); }
-    catch (error) { notify(error instanceof Error ? error.message : '行程版本核对失败', true); return; }
+    catch (error) { notify(error instanceof Error ? error.message : '行程版本校验失败', true); return; }
     const work = planningWorkRemaining(run);
     if (run.result && run.resultPhase !== 'mapping' && !work.overview && !work.dates.length) {
       if (previous) {
@@ -711,8 +752,8 @@ export default function App() {
         if (!saved.finalized) notify('行程已经保存，任务记录待同步。可再次重试保存。', true);
         else if (saved.unfinished) notify('已有成果已保存，可继续补齐方案。', true);
         else if (trip.lastAdjustment?.status === 'unchanged') notify('本次调整未落实，方案中已列出原因', true);
-        else if (trip.lastAdjustment?.status === 'partial') notify('方案有变化，仍有调整待核对。', true);
-        else notify(previous ? '调整已核对并保存' : '旅行方案与网页证据已保存');
+        else if (trip.lastAdjustment?.status === 'partial') notify('方案已更新，部分调整需要留意。', true);
+        else notify(previous ? '调整已保存' : '旅行方案已保存');
       } catch (error) {
         setRunOutcome('failed');
         if (isStaleSpecError(error)) {
@@ -764,7 +805,7 @@ export default function App() {
         const hotel = selectedHotel(saved, segmentKey);
         if (hotel) observeStay(trip.id, hotelPropertyName(hotel));
       }
-      notify(saved.localChange?.pending.includes('map_connections') ? '住宿和预算已更新，受影响的接驳路线待核对。' : '房型和预算已更新。');
+      notify(saved.localChange?.pending.includes('map_connections') ? '住宿和预算已更新，路线待刷新。' : '房型和预算已更新。');
     } catch (error) { notify(error instanceof Error ? error.message : '酒店选择保存失败，请重试', true); }
   }
   async function saveUserHotel(trip: SavedTrip, input: UserHotelSelectionInput) {
@@ -1022,22 +1063,10 @@ export default function App() {
     const message = await startAuxiliary(trip, { kind: 'map', input }, options?.onProgress);
     if (message) options?.onProgress?.(message);
   }
-  async function synthesizeRouteGuide(trip: SavedTrip, dayIndex: number) {
-    if (!canUseLlm(settings, 'fast')) throw new Error('请先在「设置」中配置模型连接，再让助手读取高德路径并提炼路线示意。');
-    const controller = new AbortController();
-    mediaControllers.current.add(controller);
-    try {
-      const guides = await generateTripRouteGuides(trip, settings, controller.signal, undefined, [dayIndex]);
-      await changeRoute(trip, { kind: 'routeGuides', guides });
-      notify('已根据高德路径规划提炼当日路线示意');
-    } finally {
-      mediaControllers.current.delete(controller);
-    }
-  }
   async function refreshCandidateTransport(trip: SavedTrip, selection: TransportSelection) {
     if (!settings.hasAmapKey) throw new Error('补查新站点与接驳需要高德 Web 服务 Key，请在“设置”中保存。');
     const message = await startAuxiliary(trip, { kind: 'map', input: { kind: 'transportSelection', selection } });
-    notify(message || '候选接驳资料已保存，可继续核对改选。');
+    notify(message || '已查到候选班次，可点击选用。');
   }
   async function importTrip(file?: File) {
     if (!file || importBusy.current) return;
@@ -1133,7 +1162,7 @@ export default function App() {
         await generate(latest, run.input ?? run.adjustment?.request);
       }
       setProposal(current => current?.id === run.id ? undefined : current);
-    } catch (error) { setProposalError(error instanceof Error ? error.message : '暂时无法从当前行程重新核对。'); }
+    } catch (error) { setProposalError(error instanceof Error ? error.message : '暂时无法基于当前行程重新试算。'); }
     finally { setProposalBusy(false); }
   }
   async function openPlanningRun(summary: PlanningRunSummary, discard = false) {
@@ -1160,6 +1189,21 @@ export default function App() {
       else void generate(undefined, undefined, run);
     } catch (error) { notify(error instanceof Error ? error.message : '任务读取失败', true); }
     finally { openingRuns.current.delete(summary.id); }
+  }
+  async function removeTaskRecord(id: string, run?: PlanningRunSummary) {
+    try {
+      if (desktop) {
+        await deletePlanningJob(id);
+        setPendingRuns(current => current.filter(item => item.id !== id));
+        setNativeJobs(current => current.filter(item => item.id !== id));
+        setProposal(current => (current?.id === id ? undefined : current));
+        setStaleRun(current => (current?.id === id ? undefined : current));
+      } else if (run) {
+        await openPlanningRun(run, true);
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '任务记录删除失败', true);
+    }
   }
   async function openTaskProgress(id: string) {
     if (id === activeRunId && busy && !isExtracting) { setPage('research'); return; }
@@ -1188,12 +1232,61 @@ export default function App() {
   const [tripsTab, setTripsTab] = useState<'plans' | 'footprints'>('plans');
   const [footprintCount, setFootprintCount] = useState(() => footprintStats(loadFootprints()).cityCount);
   const [travelFilter, setTravelFilter] = useState<'all' | 'drafts' | 'upcoming' | 'past'>('all');
+  const [travelPage, setTravelPage] = useState(1);
+  const TRIPS_PER_PAGE = 6;
   const today = localDate();
-  const filtered = trips.filter(trip => (travelFilter === 'all' || travelFilter === 'upcoming' && trip.draft.endDate >= today || travelFilter === 'past' && trip.draft.endDate < today) &&
-    `${trip.plan.title}${routeLabel(trip.draft)}`.includes(search.trim()));
+  const upcomingTripsCount = trips.filter(trip => trip.draft.endDate >= today).length;
+  const pastTripsCount = trips.filter(trip => trip.draft.endDate < today).length;
+  const filtered = trips
+    .filter(trip => (travelFilter === 'all' || travelFilter === 'upcoming' && trip.draft.endDate >= today || travelFilter === 'past' && trip.draft.endDate < today) &&
+      `${trip.plan.title}${routeLabel(trip.draft)}`.includes(search.trim()))
+    .sort((a, b) => {
+      const la = tripLifecycle(a, today), lb = tripLifecycle(b, today);
+      if (la.order !== lb.order) return la.order - lb.order;
+      if (la.phase === 'past') return b.draft.endDate.localeCompare(a.draft.endDate);
+      return a.draft.startDate.localeCompare(b.draft.startDate);
+    });
   const savedTripIds = new Set([...trips.map(trip => trip.id), ...tripRecovery.issues.map(issue => issue.id)]);
   const draftProjects = projects.filter(project => project.planRevision === null && !savedTripIds.has(project.id));
-  const filteredDrafts = (travelFilter === 'all' || travelFilter === 'drafts') ? draftProjects.filter(project => `${project.draft.destination || '未命名旅行'}${routeLabel(project.draft)}`.includes(search.trim())) : [];
+  const filteredDrafts = (travelFilter === 'all' || travelFilter === 'drafts')
+    ? draftProjects
+        .filter(project => `${project.draft.destination || '未命名旅行'}${routeLabel(project.draft)}`.includes(search.trim()))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    : [];
+  const travelItems: Array<
+    | { kind: 'trip'; id: string; trip: SavedTrip; life: ReturnType<typeof tripLifecycle> }
+    | { kind: 'draft'; id: string; project: TripProject }
+  > = [
+    ...filtered
+      .filter(trip => tripLifecycle(trip, today).phase !== 'past')
+      .map(trip => ({ kind: 'trip' as const, id: trip.id, trip, life: tripLifecycle(trip, today) })),
+    ...filteredDrafts.map(project => ({ kind: 'draft' as const, id: `draft:${project.id}`, project })),
+    ...filtered
+      .filter(trip => tripLifecycle(trip, today).phase === 'past')
+      .map(trip => ({ kind: 'trip' as const, id: trip.id, trip, life: tripLifecycle(trip, today) })),
+  ];
+  const totalTravelPages = Math.max(1, Math.ceil(travelItems.length / TRIPS_PER_PAGE));
+  const safeTravelPage = Math.min(travelPage, totalTravelPages);
+  const pageStart = (safeTravelPage - 1) * TRIPS_PER_PAGE;
+  const pagedTravelItems = travelItems.slice(pageStart, pageStart + TRIPS_PER_PAGE);
+  const pageTokens: Array<number | 'ellipsis'> = (() => {
+    if (totalTravelPages <= 7) return Array.from({ length: totalTravelPages }, (_, i) => i + 1);
+    const out: Array<number | 'ellipsis'> = [1];
+    const start = Math.max(2, safeTravelPage - 1);
+    const end = Math.min(totalTravelPages - 1, safeTravelPage + 1);
+    if (start > 2) out.push('ellipsis');
+    for (let p = start; p <= end; p++) out.push(p);
+    if (end < totalTravelPages - 1) out.push('ellipsis');
+    out.push(totalTravelPages);
+    return out;
+  })();
+  const jumpTravelPage = (next: number) => {
+    const clamped = Math.max(1, Math.min(totalTravelPages, next));
+    setTravelPage(clamped);
+    if (window.scrollY > 120) window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  useEffect(() => { setTravelPage(1); }, [travelFilter, search]);
+  useEffect(() => { if (travelPage > totalTravelPages) setTravelPage(totalTravelPages); }, [travelPage, totalTravelPages]);
   const travelCount = trips.length + draftProjects.length;
   const projectById = new Map(projects.map(project => [project.id, project]));
   const currentForProposal = proposal && missingProposalTripId !== proposal.id ? trips.find(trip => trip.id === planningTripId(proposal)) : undefined;
@@ -1220,14 +1313,18 @@ export default function App() {
     open: () => openTrip(latestTrip),
   } : undefined;
 
-  if (boot !== 'ready') return <TravelStartup>
-    {boot === 'error' ? <><p role="alert">无法读取旅行资料。</p><div className="travel-home-actions">
-      <button className="primary" onClick={() => { skipBoot.current = false; setSlowBoot(false); setBoot('loading'); setBootAttempt(n => n + 1); }}>重试</button>
-      <button className="secondary" onClick={() => { skipBoot.current = true; setBoot('ready'); }}>继续打开</button>
-    </div></> : <><p role="status">正在读取旅行</p>{slowBoot && <button className="secondary" onClick={() => { skipBoot.current = true; setBoot('ready'); }}>先打开首页</button>}</>}
-  </TravelStartup>;
+  const splashOverlay = (boot !== 'ready' || splashPhase !== 'done') ? (
+    <TravelStartup exiting={boot === 'ready' && splashPhase === 'exiting'}>
+      {boot === 'error' ? <><p role="alert">无法读取旅行资料。</p><div className="travel-home-actions">
+        <button className="primary" onClick={() => { skipBoot.current = false; setSlowBoot(false); setBoot('loading'); setBootAttempt(n => n + 1); }}>重试</button>
+        <button className="secondary" onClick={() => { skipBoot.current = true; setBoot('ready'); }}>继续打开</button>
+      </div></> : boot === 'loading' && slowBoot ? <button className="secondary" onClick={() => { skipBoot.current = true; setBoot('ready'); }}>先打开首页</button> : undefined}
+    </TravelStartup>
+  ) : null;
 
-  return <div className="release-app">
+  return <>
+    {splashOverlay}
+    {boot === 'ready' && <div className={`release-app ${splashPhase === 'playing' ? 'is-splash-covered' : ''}`}>
     <header className="release-header">
       <div className="release-header-inner">
         <button className="release-brand" aria-label="拾途首页" onClick={() => setPage('home')}><TravelBrand/></button>
@@ -1242,16 +1339,16 @@ export default function App() {
       </div>
     </header>
     <main ref={mainRef} tabIndex={-1} className={`release-main release-${page}`}>
+      <Suspense fallback={<div className="page-loading-quiet" aria-busy="true" />}>
       {page === 'home' && <TravelHome
         onStart={startTrip}
         onExplore={() => { counselProject.current = undefined; setPage('counsel'); }}
-        onExample={showDemo}
         onTrips={() => setPage('trips')}
         onTasks={() => setPage('tasks')}
         recent={recent}
         task={activeTasks.size ? `${activeTasks.size} 项任务进行中` : pendingRuns.length ? `${pendingRuns.length} 项任务待处理` : undefined}
         switching={projectEditor.switching}/>}
-      {page === 'counsel' && <CounselingRoom settings={settings} switching={projectEditor.switching}
+      {page === 'counsel' && <CounselingRoom trips={trips} settings={settings} switching={projectEditor.switching}
         base={projectId && counselProject.current === projectId ? draft : undefined}
         onOpenSettings={() => { settingsReturn.current = 'counsel'; setPage('settings'); }}
         onApply={next => {
@@ -1264,12 +1361,25 @@ export default function App() {
             setPage('plan');
           } else void openDraft(() => projectEditor.newProject(next));
         }}/>}
-      {page === 'tasks' && <PlanningTasks summaries={pendingRuns} jobs={nativeJobs} projects={projects} trips={trips}
-        activeId={activePlanning ? activeRunId : undefined} activeTitle={routeLabel(runDraft)} onProgress={() => setPage('research')}
+      {page === 'tasks' && <PlanningTasks
+        summaries={pendingRuns}
+        jobs={nativeJobs}
+        projects={projects}
+        trips={trips}
+        activeId={activePlanning ? activeRunId : undefined}
+        activeTitle={routeLabel(runDraft)}
+        activeProgress={activePlanning ? progress : undefined}
+        onProgress={() => setPage('research')}
         onOpenActiveJob={id => void openTaskProgress(id)}
-        onOpenRun={run => void openPlanningRun(run)} onRemoveRun={run => void openPlanningRun(run, true)}
+        onOpenRun={run => void openPlanningRun(run)}
+        onDeleteTask={(id, run) => void removeTaskRecord(id, run)}
+        onDeleteTasks={async items => { for (const item of items) await removeTaskRecord(item.id, item.run); }}
         onStop={id => void stopPlanningJob(id).catch(error => notify(error.message, true))}
-        onOpenTrip={trip => openTrip(trip)} onHome={() => setPage('home')}/>}
+        onStopActive={cancelPlanning}
+        onOpenTrip={trip => openTrip(trip)}
+        onNewTrip={startTrip}
+        onTrips={() => setPage('trips')}
+      />}
       {page === 'plan' && <>
         {projectId && <div className="trip-draft-status"><span role="status">{projectEditor.saveStatus === 'saved' ? '草稿已保存' : projectEditor.saveStatus === 'saving' ? '正在保存' : projectEditor.saveStatus === 'unsaved' ? '草稿待保存' : projectEditor.saveError}</span>
           {currentProject?.confirmedSpecVersion && <span>已确认需求版本 {currentProject.confirmedSpecVersion}{currentProject.hasDraftChanges ? ' · 有新修改待确认' : ''}</span>}
@@ -1317,7 +1427,7 @@ export default function App() {
         onSelectHotel={(id, index, segmentKey) => chooseHotel(selected, id, index, segmentKey)}
         onMeal={viewingExample ? undefined : async (date,index,signal,choice)=>{
           if(!settings.hasAmapKey && !choice) throw Error('请在设置中配置高德地图服务。');
-          const session=startApiSession('places',choice?'核对用餐路线':'查询附近餐厅',selected.id);
+          const session=startApiSession('places',choice?'查询用餐路线':'查询附近餐厅',selected.id);
           try {
             if(!choice) {
               const research=localFoodResearch(selected.draft,settings,session,signal,()=>{});
@@ -1349,10 +1459,10 @@ export default function App() {
                 return {...current,directions:{...current.directions,...directions}};
               });
               session.finish();
-              notify((updated?'已选餐厅并更新餐费参考。':'已选餐厅，沿用原餐饮预算。')+(Object.keys(directions).length===routes.length?'':'部分接驳待核对。'));
+              notify(updated?'已选餐厅并更新餐费参考。':'已选餐厅。');
             } catch {
               session.finish(signal.aborted?'cancelled':'failed');
-              notify('餐厅已保存，接驳路线待核对。');
+              notify('餐厅已保存。');
             }
           } catch(error){session.finish(signal.aborted?'cancelled':'failed');throw error;}
         }}
@@ -1364,7 +1474,6 @@ export default function App() {
         onRefreshMedia={viewingExample ? undefined : target => refreshMedia(selected, target)}
         onRefreshWeather={settings.hasAmapKey && !viewingExample ? () => refreshWeather(selected) : undefined}
         onLocate={viewingExample ? undefined : (names, options) => refreshPlaces(selected, names, options)}
-        onSynthesizeRouteGuide={viewingExample || !canUseLlm(settings, 'fast') ? undefined : dayIndex => synthesizeRouteGuide(selected, dayIndex)}
         onOpenAdvisor={viewingExample ? undefined : (dayIndex, prompt) => {
           setAdvisorDayIndex(dayIndex);
           setAdvisorInitialPrompt(prompt);
@@ -1389,8 +1498,9 @@ export default function App() {
       {page === 'trips' && <>
         <SectionMasthead title={tripsTab === 'footprints' ? '我的足迹' : '我的旅行'}>
           {tripsTab === 'plans' && <>
-            <button className="secondary" onClick={() => setPage('bookings')}>预订清单</button>
-            <button className="secondary" disabled={importing} onClick={() => importRef.current?.click()}><FileDown size={16}/>{importing ? '正在导入…' : '导入备份'}</button>
+            <button className="primary" onClick={startTrip}><Plus size={16}/>规划新旅行</button>
+            {trips.length > 0 && <button className="secondary" onClick={() => setPage('bookings')}>预订清单</button>}
+            <button className="secondary" disabled={importing} onClick={() => importRef.current?.click()}><FileDown size={15}/>{importing ? '正在导入…' : '导入备份'}</button>
           </>}
         </SectionMasthead>
         <div className="trips-subnav" role="tablist" aria-label="我的旅行视图">
@@ -1404,46 +1514,123 @@ export default function App() {
         {tripsTab === 'footprints' ? (
           <FootprintsView trips={trips} onNotify={msg => notify(msg)} onCountChange={setFootprintCount} />
         ) : <>
-        {(tripRecovery.issues.length > 0 || tripRecovery.hasUpgradeBackup) && <section className="recovery-notice" aria-label="本机存档恢复">
-          {tripRecovery.issues.length > 0 && <div className="recovery-row"><span>{tripRecovery.issues.length} 条本机存档待核对</span><button className="secondary" onClick={() => setRecoveryOpen(true)}>查看存档问题</button></div>}
-          {tripRecovery.hasUpgradeBackup && <div className="recovery-row"><span>升级前数据库备份已登记</span><button className="text-button" onClick={() => void revealTripUpgradeBackup().catch(error => notify(error.message, true))}>在文件管理器中查看备份</button></div>}
+        {tripRecovery.issues.length > 0 && <section className="recovery-notice" aria-label="本机存档恢复">
+          <div className="recovery-row"><span>{tripRecovery.issues.length} 条本机存档异常</span><button className="secondary" onClick={() => setRecoveryOpen(true)}>查看存档问题</button></div>
         </section>}
         {travelCount > 0 && <div className="med-library-bar">
-          <div className="release-filters library-filters" role="group" aria-label="筛选旅行">{([['all', '全部'], ['drafts', '草稿'], ['upcoming', '近期'], ['past', '已结束']] as const).map(([key, label]) =>
-            <button key={key} aria-pressed={travelFilter === key} onClick={() => setTravelFilter(key)}>{label}</button>)}</div>
+          <div className="release-filters library-filters" role="group" aria-label="筛选旅行">{([
+            ['all', '全部', travelCount],
+            ['upcoming', '待出发', upcomingTripsCount],
+            ['drafts', '草稿', draftProjects.length],
+            ['past', '已结束', pastTripsCount],
+          ] as const).map(([key, label, count]) =>
+            <button key={key} aria-pressed={travelFilter === key} onClick={() => setTravelFilter(key)}>
+              {label}{count > 0 && <small className="filter-count">{count}</small>}
+            </button>)}</div>
           <div className="history-search"><Search size={15}/><input aria-label="搜索旅行" placeholder="搜索城市或旅行" value={search} onChange={event => setSearch(event.target.value)}/></div>
         </div>}
         {travelCount === 0 && !tripRecovery.issues.length && <div className="empty-state"><span><FolderHeart size={35}/></span><h2>还没有旅行</h2><div><button className="primary" onClick={startTrip}>开始规划 <ArrowRight size={16}/></button><button className="secondary" onClick={showDemo}>查看示例</button></div></div>}
-        {travelCount > 0 && !filtered.length && !filteredDrafts.length && <div className="empty-state"><Search size={28}/><h2>没有匹配的旅行</h2><button className="text-button" onClick={() => { setSearch(''); setTravelFilter('all'); }}>清除筛选</button></div>}
-        <TripDraftList projects={filteredDrafts} disabled={projectEditor.switching} onOpen={id => void openDraft(() => projectEditor.openProject(id))} onDelete={setDeleteDraftTarget}/>
-        {filtered.length > 0 && <div aria-label="已保存行程" className="trip-grid">{filtered.map(trip => {
+        {travelCount > 0 && !travelItems.length && <div className="empty-state"><Search size={28}/><h2>没有匹配的旅行</h2><button className="text-button" onClick={() => { setSearch(''); setTravelFilter('all'); }}>清除筛选</button></div>}
+        {pagedTravelItems.length > 0 && <div aria-label="我的旅行列表" className="trip-grid">{pagedTravelItems.map(entry => {
+          if (entry.kind === 'draft') {
+            return <TripDraftCard
+              key={entry.id}
+              project={entry.project}
+              disabled={projectEditor.switching}
+              onOpen={id => void openDraft(() => projectEditor.openProject(id))}
+              onDelete={setDeleteDraftTarget}
+            />;
+          }
+          const { trip, life } = entry;
           const project = projectById.get(trip.id);
           const revised = project && (project.hasDraftChanges || project.planSpecVersion !== project.confirmedSpecVersion);
-          return <article className="history-card" key={trip.id} onClick={() => openTrip(trip)}>
+          const prep = preparationBookings(trip);
+          const prepTodo = prep.todo.length;
+          const hasTrackableBookings = prep.todo.length + prep.done.length > 0;
+          return <article className={`history-card is-${life.phase}`} key={trip.id} onClick={() => openTrip(trip)}>
             <div className="history-card-body">
               <div className="history-card-top">
-                <span>{trip.draft.startDate.slice(5).replace('-', '/')} – {trip.draft.endDate.slice(5).replace('-', '/')} · {trip.plan.days.length} 天</span>
-                <button className="icon-button" title="删除行程" aria-label={`删除 ${trip.plan.title}`} onClick={e => { e.stopPropagation(); setDeleteTarget(trip); }}><Trash2 size={14}/></button>
+                <span className={`trip-status-pill is-${life.phase}`}>
+                  {life.phase === 'ongoing' && <i className="trip-status-dot" aria-hidden />}
+                  {life.label}{life.detail ? ` · ${life.detail}` : ''}
+                </span>
+                <div className="history-card-top-right">
+                  <span className="history-card-date">{trip.draft.startDate.slice(5).replace('-', '/')} – {trip.draft.endDate.slice(5).replace('-', '/')} · {trip.plan.days.length} 天</span>
+                  <button className="icon-button" title="删除行程" aria-label={`删除 ${trip.plan.title}`} onClick={e => { e.stopPropagation(); setDeleteTarget(trip); }}><Trash2 size={14}/></button>
+                </div>
               </div>
               <h3>{trip.plan.title}</h3>
               {trip.plan.summary && <p className="history-card-summary">{trip.plan.summary}</p>}
               <div className="history-card-actions">
-                <span className="history-card-meta">{routeLabel(trip.draft)} · {historyBudget(trip)}</span>
-                {revised && <button className="text-button" onClick={e => { e.stopPropagation(); void openDraft(() => projectEditor.openSavedProject(trip.id, trip.draft)); }}>修改需求</button>}
+                <span className="history-card-meta">{routeLabel(trip.draft)} · {trip.draft.travelers} 人 · {historyBudget(trip)}</span>
+                {revised ? (
+                  <button className="text-button" onClick={e => { e.stopPropagation(); void openDraft(() => projectEditor.openSavedProject(trip.id, trip.draft)); }}>修改需求</button>
+                ) : life.phase !== 'past' && prepTodo > 0 ? (
+                  <button type="button" className="trip-prep-pill is-todo" onClick={e => { e.stopPropagation(); openTrip(trip, 'packing'); }}>待预订 {prepTodo} 项</button>
+                ) : life.phase !== 'past' && hasTrackableBookings ? (
+                  <span className="trip-prep-pill is-ready"><Check size={12} aria-hidden /> 预订就绪</span>
+                ) : (
+                  <span className="history-card-cta">{life.phase === 'past' ? '回顾行程' : '查看行程'} <ArrowRight size={13} aria-hidden /></span>
+                )}
               </div>
             </div>
           </article>;
         })}</div>}
+        {totalTravelPages > 1 && (
+          <nav className="trips-pagination-bar" aria-label="我的旅行分页">
+            <span className="trips-page-summary">
+              第 {pageStart + 1}–{Math.min(pageStart + TRIPS_PER_PAGE, travelItems.length)} 项 · 共 {travelItems.length} 段旅行
+            </span>
+            <div className="trips-page-controls">
+              <button
+                type="button"
+                className="trips-page-btn"
+                disabled={safeTravelPage <= 1}
+                onClick={() => jumpTravelPage(safeTravelPage - 1)}
+              >
+                <ChevronLeft size={15} aria-hidden /> 上一页
+              </button>
+              <div className="trips-page-numbers">
+                {pageTokens.map((token, idx) =>
+                  token === 'ellipsis' ? (
+                    <span key={`e-${idx}`} className="trips-page-ellipsis" aria-hidden="true">…</span>
+                  ) : (
+                    <button
+                      type="button"
+                      key={token}
+                      className={`trips-page-num ${token === safeTravelPage ? 'is-active' : ''}`}
+                      aria-current={token === safeTravelPage ? 'page' : undefined}
+                      onClick={() => jumpTravelPage(token)}
+                    >
+                      {token}
+                    </button>
+                  )
+                )}
+              </div>
+              <button
+                type="button"
+                className="trips-page-btn"
+                disabled={safeTravelPage >= totalTravelPages}
+                onClick={() => jumpTravelPage(safeTravelPage + 1)}
+              >
+                下一页 <ChevronRight size={15} aria-hidden />
+              </button>
+            </div>
+          </nav>
+        )}
         </>}
       </>}
       {page === 'bookings' && <><button className="text-button release-back" onClick={() => setPage('trips')}><ArrowLeft size={16} aria-hidden/> 我的旅行</button><BookingWorkbench trips={trips} currentId={selected?.id} onToggle={toggleBooking} onEditLedger={(trip, key, edit) => changeScoped(trip, { kind: 'ledger', key }, current => editBookingLedger(current, key, edit), JSON.stringify(edit))} onOpen={(trip, hotels) => openTrip(trip, hotels ? 'hotels' : 'bookings')} onNew={startTrip} onError={message => notify(message, true)}/></>}
+      </Suspense>
     </main>
     <input className="hidden" ref={importRef} type="file" accept=".json,application/json" onChange={event => importTrip(event.target.files?.[0])}/>
-    {recoveryOpen && <TripRecoveryDrawer issues={tripRecovery.issues} onClose={() => setRecoveryOpen(false)} onHistory={desktop ? id => { setRecoveryOpen(false); setRecoveryHistory(id); } : undefined}/>}
+    <Suspense fallback={null}>
+    {recoveryOpen && <TripRecoveryDrawer issues={tripRecovery.issues} onClose={() => setRecoveryOpen(false)} onHistory={desktop ? id => { setRecoveryOpen(false); setRecoveryHistory(id); } : undefined} onRevealBackup={tripRecovery.hasUpgradeBackup ? () => void revealTripUpgradeBackup().catch(error => notify(error.message, true)) : undefined}/>}
     {recoveryHistory && <TripVersionHistory tripId={recoveryHistory} onClose={() => { setRecoveryHistory(undefined); setRecoveryOpen(true); }} onExport={snapshot => exportTrip(snapshot, 'backup')}/>}
     {proposal && <AdjustmentProposal run={proposal} current={currentForProposal} busy={proposalBusy} error={proposalError} onConfirm={() => void acceptProposal(proposal)} onDiscard={() => {
       setProposalBusy(true); void discardPlanningRun(proposal).finally(() => setProposalBusy(false));
     }} onRecheck={() => void recheckProposal(proposal)} onClose={() => { if (!proposalBusy) setProposal(undefined); }}/>}
+    </Suspense>
     {staleRun && <DetailDrawer title="查看旧需求成果" subtitle={`${routeLabel(staleRun.draft)} · 需求版本 ${staleRun.specVersion}`} onClose={() => setStaleRun(undefined)}>
       <p>{staleSpecMessage}</p>
       {staleRun.result && <><h3>{staleRun.result.plan.title}</h3><p>{staleRun.result.plan.summary}</p><details><summary>查看完整方案与来源</summary><pre className="archived-plan-text">{tripMarkdown(staleRun.result)}</pre></details><button className="secondary" onClick={() => void exportTrip(staleRun.result!, 'backup')}>导出这份成果</button></>}
@@ -1459,5 +1646,6 @@ export default function App() {
     {busy && isExtracting && <div className="modal-backdrop"><section className="progress-modal" role="dialog" aria-modal="true" aria-labelledby="progress-title"><LoaderCircle size={26} className="spin"/><h2 id="progress-title">{progress.text}</h2><p>{progress.detail || '正在读取输入。'}</p><div className="progress-track"><span/></div><span className="progress-note"><LoaderCircle size={13} className="spin"/> 请稍候，可随时停止</span><button className="secondary" onClick={() => { controller.current?.abort(); controller.current = null; setBusy(false); notify('已停止规划，当前草稿与原行程已保留'); }}>停止本次规划</button></section></div>}
     {deleteTarget && <div className="modal-backdrop"><section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title"><Trash2 size={28}/><h2 id="delete-title">删除这段旅行？</h2><p>“{deleteTarget.plan.title}”及其预订记录将从本机移除。你可以先导出备份。</p><div><button className="secondary" disabled={deleting} onClick={() => setDeleteTarget(null)}>保留行程</button><button className="danger" disabled={deleting} onClick={remove}>{deleting ? '正在删除…' : '删除行程'}</button></div></section></div>}
     {deleteDraftTarget && <div className="modal-backdrop"><section className="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="delete-draft-title"><Trash2 size={28}/><h2 id="delete-draft-title">删除旅行草稿？</h2><p>“{deleteDraftTarget.draft.destination || '未命名旅行'}”的草稿、需求版本和关联任务将从本机移除。</p><div><button className="secondary" disabled={deleting} onClick={() => setDeleteDraftTarget(null)}>保留草稿</button><button className="danger" disabled={deleting} onClick={removeDraft}>{deleting ? '正在删除…' : '删除草稿'}</button></div></section></div>}
-  </div>;
+  </div>}
+  </>;
 }

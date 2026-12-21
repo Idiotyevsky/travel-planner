@@ -167,3 +167,41 @@ describe('心旅室旅行对话 (destination-advisor + traveler-memory)', () => 
     expect(nextDraft.notes).not.toContain('排斥社交式打卡与排长队');
   });
 });
+
+const conversation=()=>({
+  history:[{id:'one',createdAt:new Date().toISOString(),role:'user' as const,content:'我只想聊聊，不想出门。'}],
+  existingInsights:[],style:'empathy' as const,settings,signal:new AbortController().signal,
+  memory:{preferredStyle:'empathy' as const,customCounselorNote:'',traits:[],profile:{identity:'',homeCity:'',usualCompanion:'',bio:''}},
+});
+it('accepts long natural answers without a tool call or forced recommendations',async()=>{
+  const reply='**可以。** 我们可以慢慢聊。'.repeat(42);
+  request.mockResolvedValueOnce({choices:[{finish_reason:'stop',message:{content:reply}}]});
+  const answer=await runCounselingTurn(conversation());
+  expect(answer.reply).toBe(reply);
+  expect(answer.proposals).toBeUndefined();
+  expect(request.mock.calls[0][1].tool_choice).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+it('can search and then finish with natural text',async()=>{
+  request.mockResolvedValueOnce({choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[
+    {type:'function',id:'call1',function:{name:'search_web',arguments:JSON.stringify({query:'杭州 展览'})}},
+  ]}}]}).mockResolvedValueOnce({results:[{title:'展览公告',url:'https://example.org'}]}).mockResolvedValueOnce({
+    choices:[{finish_reason:'stop',message:{content:'可以看看这份展览公告。'}}]});
+  const answer=await runCounselingTurn(conversation());
+  expect(answer.reply).toContain('公告');
+  expect(request.mock.calls.map(c=>c[0])).toEqual(['chat','search','chat']);
+});
+
+
+it('明确目的地的天气请求直接携带日期证据，普通对话不受影响',async()=>{
+  const opts=conversation();
+  opts.history[0].content='这次想从南京去成都，查一下天气';
+  const date=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  request.mockResolvedValueOnce({status:'1',geocodes:[{city:'成都市',province:'四川省',level:'市',adcode:'510100',location:'104.07,30.57'}]})
+    .mockResolvedValueOnce({status:'0'})
+    .mockResolvedValueOnce({latitude:30.57,longitude:104.07,utc_offset_seconds:28800,daily_units:{temperature_2m_max:'°C',temperature_2m_min:'°C'},daily:{time:[date],weather_code:[3],temperature_2m_min:[2],temperature_2m_max:[13]}})
+    .mockResolvedValueOnce({choices:[{finish_reason:'stop',message:{content:'阴天。'}}]});
+  await runCounselingTurn({...opts,settings:{...opts.settings,hasAmapKey:true}});
+  expect(request.mock.calls.map(c=>c[0])).toEqual(['amap_geocode','amap_weather','open_meteo','chat']);
+  expect(JSON.stringify(request.mock.calls[3][1])).toContain('2～13℃');
+});

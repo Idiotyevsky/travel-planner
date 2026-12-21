@@ -172,7 +172,7 @@ function parseSourceMetadata(source: Source, stay: QuoteStay, matched: boolean) 
       breakfast = Boolean(readOffer.breakfast && !/无早|不含/.test(readOffer.breakfast));
       if (matched) {
         priceType = 'page';
-        priceSourceLabel = '携程实价';
+        priceSourceLabel = '携程页面价';
       } else {
         priceType = 'estimate';
         priceSourceLabel = '页面参考';

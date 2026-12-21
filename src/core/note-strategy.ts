@@ -30,7 +30,8 @@ const question=/[?？]|[吗么呢][，。！；、,!.\s]*$|值不值得|推不�
 function placeSentence(text:string,pos:number,size:number){
   const before=text.slice(Math.max(0,pos-22),pos).split(/[。！？!?；;\n]/).pop()||'';
   const after=text.slice(pos,pos+size+40).split(/(?<=[。！？!?；;\n])/)[0];
-  return (before+after).trim();
+  // Keep the quote verbatim when either window boundary bisects an emoji.
+  return (before+after).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g,'').trim();
 }
 
 // Prefer concrete travel advice over navigation, addresses and promotional text.

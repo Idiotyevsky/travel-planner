@@ -61,7 +61,7 @@ export default function BookletExportModal({
             </button>
           </div>
           <p className="booklet-sidebar-lead">
-            实时预览新版排版。旧折页不会自动更新，重新下载即可保留新版。
+            导出精美独立网页，支持离线阅读与打印。
           </p>
 
           <div className="booklet-options" role="group" aria-label="折页包含内容">

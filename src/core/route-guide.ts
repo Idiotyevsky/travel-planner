@@ -18,6 +18,7 @@ export type SchematicNode = {
 
 export function shortStopLabel(name: string): string {
   const cleaned = name
+    .replace(/^[\u4e00-\u9fa5]{2,5}\s*[·•]\s*/, '')
     .replace(/[（(][^）)]*(?:店|候选|待核|参考|估算|携程|周边|一带)[^）)]*[）)]/g, '')
     .replace(/[（(][^）)]*$/g, '')
     .replace(/^[\u4e00-\u9fa5]{2,3}(?:市)?[\u4e00-\u9fa5]{2,3}(?:区|县)(?=[\u4e00-\u9fa5]{2,})/, '')
@@ -200,9 +201,7 @@ export function buildDeterministicRouteGuide(trip: SavedTrip, dayIndex: number):
   if (totalFare > 0) paceParts.push(`公共交通参考 ¥${totalFare}`);
 
   const stopNames = [...new Set(stops.map(stop => shortStopLabel(stop.name)))];
-  const headline = day?.theme
-    ? `${day.theme} · ${stopNames.slice(0, 4).join(' → ')}`
-    : stopNames.slice(0, 4).join(' → ') || '当日路线概览';
+  const headline = stopNames.slice(0, 4).join(' → ') || day?.theme || '当日路线概览';
 
   return {
     date: day?.date || `day-${dayIndex + 1}`,

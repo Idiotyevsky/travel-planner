@@ -37,7 +37,7 @@ export default function ActivityTimeEditor({ trip, date, activity, onReview }: {
         <label className="field"><span>新结束时间</span><input type="time" required value={end} onChange={event => setEnd(event.currentTarget.value)}/></label>
       </div>
       {error && <p role="alert" className="compact-notice warning">{error}</p>}
-      <button className="secondary full space-top" type="submit" disabled={busy || targetDate === date && start === activity.start && end === activity.end}>{busy ? '正在核对…' : '核对时段与接驳'}</button>
+      <button className="secondary full space-top" type="submit" disabled={busy || targetDate === date && start === activity.start && end === activity.end}>{busy ? '正在更新…' : '保存时间调整'}</button>
     </form>
   </details>;
 }

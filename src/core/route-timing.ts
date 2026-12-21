@@ -93,8 +93,9 @@ export function flexibleScheduleItems(trip: SavedTrip): Set<Activity> {
   }
   return new Set(trip.plan.days.flatMap(day => day.items.filter(item =>
     (item.category === 'sight' || item.category === 'rest') && item.scheduleEdited !== 'explicit' && !unmatchedBooking && !locked.has(item) &&
-    !item.bookingId && item.optionIndex === undefined && !item.costId && !item.costIncludedAt && item.cost === 0 && !item.sourceIds.length &&
-    /漫步|慢行|散步|步行游览|拍照|闲逛|自由活动/.test(item.title + item.description) &&
+    !item.bookingId && item.optionIndex === undefined && !item.costId && !item.costIncludedAt && ((item.cost === 0 && !item.sourceIds.length) ||
+      (item.cost == null || item.cost===0) && /无需门票|免门票|免费开放/.test(item.description) && /小憩|缓步|漫步/.test(item.title+item.description)) &&
+    /漫步|慢行|散步|步行游览|拍照|闲逛|自由活动|小憩|缓步/.test(item.title + item.description) &&
     !/预约|预订|已订|购票|定时|场次|开演|会议|会面|开放|闭馆|闭园|截止|\d{1,2}[:：]\d{2}/.test(item.title + item.description) &&
     !fixed.some(event => event.date === day.date && (event.location && (item.location + item.title + item.description).includes(event.location) || (item.title + item.description).includes(event.title)))
   )));
@@ -119,9 +120,9 @@ export function fitFlexibleRouteTimes(trip: SavedTrip, dates?: ReadonlySet<strin
       const required = Math.ceil(route.duration / 60), visit = window.arrivals.find(item => timeMinutes(item.start) === window.arrival);
       if (required <= window.available || !visit || visit.category !== 'sight' || !flexible.has(visit)) return;
       const end = window.departure + required, originalEnd = timeMinutes(visit.end);
-      // Keep at least half the original visit and 30 minutes. Any intervening
+      // Keep at least half the original visit and 30 minutes (15 for a short stroll). Any intervening
       // activity requires a proper replan, not an automatic timing edit.
-      if (originalEnd - end < Math.max(30, (originalEnd - window.arrival) / 2) || day.items.some(item => item !== visit && timeMinutes(item.start) < end && timeMinutes(item.end) > window.departure)) return;
+      if (originalEnd - end < Math.max(/小憩|缓步/.test(visit.title+visit.description) ? 15 : 30, (originalEnd - window.arrival) / 2) || day.items.some(item => item !== visit && timeMinutes(item.start) < end && timeMinutes(item.end) > window.departure)) return;
       day.items.splice(day.items.indexOf(visit), 0, {
         start: clock(window.departure), end: clock(end), title: `步行前往${to.name}`, category: 'transport',
         description: `按已保存的高德步行路线预留${required}分钟（约${route.distance ?? '—'}米）；随后自由游览结束时间不变。`,

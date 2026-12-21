@@ -152,7 +152,7 @@ export function Gallery({
         </button>
         <button onClick={skip}>继续聊聊</button>
         <button disabled={!picks.length} className="primary" onClick={next}>
-          看看推荐{picks.length ? ' · ' + picks.length : ''} <ArrowRight />
+          继续探索{picks.length ? ' · ' + picks.length : ''} <ArrowRight />
         </button>
       </div>
       {!!picks.length && (

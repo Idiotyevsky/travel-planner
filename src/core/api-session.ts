@@ -12,7 +12,7 @@ export type ProviderReplay = {
   read: (digest: string, stage: string, operation: Operation, toolInvocationId?: string) => { value: unknown; observedAt: string } | undefined;
   write: (digest: string, value: unknown, observedAt: string, stage: string, operation: Operation, toolInvocationId?: string) => void;
 };
-const cacheable = new Set<Operation>(['search', 'read_page', 'amap_poi', 'amap_nearby', 'amap_geocode', 'amap_weather', 'amap_route', 'amap_route_detail']);
+const cacheable = new Set<Operation>(['search', 'read_page', 'amap_poi', 'amap_nearby', 'amap_geocode', 'amap_weather', 'open_meteo', 'amap_route', 'amap_route_detail']);
 const stable = (value: unknown): string => JSON.stringify(value, (_, child) => child && typeof child === 'object' && !Array.isArray(child) ? Object.fromEntries(Object.keys(child).sort().map(key => [key, child[key]])) : child);
 
 /** One user operation has one shared allowance, including every model/tool substep. */

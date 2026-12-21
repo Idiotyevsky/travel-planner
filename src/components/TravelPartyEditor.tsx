@@ -23,6 +23,6 @@ export default function TravelPartyEditor({ draft, onChange }: { draft: TripDraf
         onChange({ ...draft, childAges: children.map((age, i) => i === index ? raw === '' ? null : value : age) });
       }}/></label>)}
     </div>
-    {hasChildren(draft) && <p>{draft.travelers > (count ?? 0) ? hotelPartyLabel(hotelOccupancy(draft), draft.travelers) : '请把儿童计入上面的同行总人数。'}。住宿与票务按成人、儿童分别核对。</p>}
+    {hasChildren(draft) && <p>{draft.travelers > (count ?? 0) ? hotelPartyLabel(hotelOccupancy(draft), draft.travelers) : '请把儿童计入上面的同行总人数。'}。住宿与门票会分别考虑成人与儿童。</p>}
   </details>;
 }

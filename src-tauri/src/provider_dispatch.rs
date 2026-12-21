@@ -153,7 +153,7 @@ pub fn recover(database: &Connection, lease: &Lease, now: i64) -> Result<Vec<Val
 pub fn admit(database: &Connection, lease: &Lease, now: i64, operation: &str, payload: &Value, permit: &Permit) -> Result<(), String> {
     let invalid = || rejected(INVALID, "invalid_input");
     if permit.id.is_empty() || permit.id.len() > 100 || permit.input.len() > 2_000_000 ||
-        !matches!(operation, "chat" | "search" | "read_page" | "amap_poi" | "amap_nearby" | "amap_geocode" | "amap_weather" | "amap_route" | "amap_route_detail") {
+        !matches!(operation, "chat" | "search" | "read_page" | "amap_poi" | "amap_nearby" | "amap_geocode" | "amap_weather" | "open_meteo" | "amap_route" | "amap_route_detail") {
         return Err(invalid());
     }
     let normalized: Value = serde_json::from_str(&permit.input).map_err(|_| invalid())?;
@@ -175,7 +175,7 @@ pub fn admit(database: &Connection, lease: &Lease, now: i64, operation: &str, pa
     let (saved, auxiliary) = tx.query_row("SELECT json_extract(data,'$.apiRun'),json_extract(data,'$.auxiliary.kind') FROM planning_runs WHERE id=?1 AND json_extract(data,'$.status')='running'",
         [&lease.run_id], |row| Ok((row.get::<_, Option<String>>(0)?,row.get::<_, Option<String>>(1)?))).optional().map_err(|_| STORAGE)?.ok_or_else(invalid)?;
     if auxiliary.as_deref() == Some("media") && operation != "read_page" { return Err(invalid()); }
-    if auxiliary.as_deref() == Some("weather") && !matches!(operation, "amap_geocode" | "amap_weather") { return Err(invalid()); }
+    if auxiliary.as_deref() == Some("weather") && !matches!(operation, "amap_geocode" | "amap_weather" | "open_meteo") { return Err(invalid()); }
     let saved = saved.ok_or_else(invalid)?;
     let usage: Value = serde_json::from_str(&saved).map_err(|_| STORAGE)?;
     let calls = usage["calls"].as_array().ok_or_else(invalid)?;

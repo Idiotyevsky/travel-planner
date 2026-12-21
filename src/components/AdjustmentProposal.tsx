@@ -12,7 +12,7 @@ import DetailDrawer from './DetailDrawer';
 import { money } from './format';
 
 function price(value: ReturnType<typeof proposalImpact>['beforeBudget']) {
-  return value.hasKnownAmount ? `${value.unknownCosts ? '已知小计 ' : ''}${money(value.amount)}` : '费用待估算';
+  return value.hasKnownAmount ? `${value.unknownCosts ? '已知小计 ' : ''}${money(value.amount)}` : '待查';
 }
 
 function DaySlots({ day }: { day?: TravelPlan['days'][number] }) {
@@ -21,8 +21,8 @@ function DaySlots({ day }: { day?: TravelPlan['days'][number] }) {
 }
 function timingText(timing: ReturnType<typeof localScheduleConnections>[number]['after']) {
   if (!timing) return '无此段';
-  if (timing.available === undefined) return '接驳时窗待核';
-  return timing.required === undefined ? `预留 ${timing.available} 分钟，用时待核`
+  if (timing.available === undefined) return '接驳时间待查';
+  return timing.required === undefined ? `预留 ${timing.available} 分钟`
     : `用时约 ${timing.required} 分钟，预留 ${timing.available} 分钟，余量 ${timing.available - timing.required} 分钟`;
 }
 
@@ -64,7 +64,7 @@ export default function AdjustmentProposal({ run, current, busy, error, onConfir
     {impact && <>
       <section className="drawer-section" aria-label="费用差异"><h3>费用差异</h3>
         <div className="adjustment-result-cost"><span>当前方案 <b>{price(impact.beforeBudget)}</b></span><ArrowRight size={15}/><span>调整草案 <b>{price(impact.afterBudget)}</b></span></div>
-        <p>已列金额差额 {money(impact.afterBudget.amount - impact.beforeBudget.amount)}{impact.afterBudget.unknownCosts ? ` · ${impact.afterBudget.unknownCosts} 项费用或归属待核` : ''}</p>
+        <p>已列金额差额 {money(impact.afterBudget.amount - impact.beforeBudget.amount)}{impact.afterBudget.unknownCosts ? ` · ${impact.afterBudget.unknownCosts} 项费用待查` : ''}</p>
       </section>
       {impact.stayChanges.length > 0 && <section className="drawer-section" aria-label="住宿变化"><h3>住宿变化</h3>
         <dl className="drawer-facts">{impact.stayChanges.map(({ period, before, after }) => <div key={period}>
@@ -76,14 +76,13 @@ export default function AdjustmentProposal({ run, current, busy, error, onConfir
           <summary>{day.date} · {day.before?.city || day.before?.theme || '新安排'}</summary>
           <h4>当前安排</h4><DaySlots day={day.before}/><h4>草案安排</h4><DaySlots day={day.after}/>
         </details>) : <p>日程时段与地点未变。</p>}
-        {impact.routeChanged && !local && <p>受影响日期及住宿的接驳依据需要核对。</p>}
       </section>
       {from && to?.feeders && <section className="drawer-section" aria-label="班次与接驳"><h3>班次与接驳</h3>
         <dl className="drawer-facts">
           <div><dt>{to.service.mode === 'air' ? '起飞' : '发车'}</dt><dd>{transportServiceLabel(from.service)} {from.service.departure.time} → {transportServiceLabel(to.service)} {to.service.departure.time} · {from.service.departure.station === to.service.departure.station ? to.service.departure.station : `${from.service.departure.station} → ${to.service.departure.station}`}{clocks && ` · ${to.service.departure.date} ${clocks.departure}`}</dd></div>
           <div><dt>到达</dt><dd>{from.service.arrival.time} → {to.service.arrival.time} · {from.service.arrival.station === to.service.arrival.station ? to.service.arrival.station : `${from.service.arrival.station} → ${to.service.arrival.station}`}{clocks && ` · ${to.service.arrival.date} ${clocks.arrival}`}</dd></div>
-          <div><dt>发车前接驳</dt><dd>用时约 {to.feeders.before} 分钟，余量 {from.before ?? '待核'} → {to.before} 分钟</dd></div>
-          <div><dt>到站后接驳</dt><dd>用时约 {to.feeders.after} 分钟，余量 {from.after ?? '待核'} → {to.after} 分钟</dd></div>
+          <div><dt>发车前接驳</dt><dd>用时约 {to.feeders.before} 分钟，余量 {from.before ?? '—'} → {to.before} 分钟</dd></div>
+          <div><dt>到站后接驳</dt><dd>用时约 {to.feeders.after} 分钟，余量 {from.after ?? '—'} → {to.after} 分钟</dd></div>
           {to.flight && <>
             {to.flight.transfer && to.service.segments && <div><dt>联程与中转</dt><dd><ol>{to.service.segments.map(leg => <li key={leg.serviceId}>{flightSegmentText(leg)}</li>)}</ol>{flightTransferText(to.flight.transfer)}</dd></div>}
             <div><dt>建议到达航站楼</dt><dd>{to.flight.arrivalBy} 前</dd></div>
@@ -101,7 +100,6 @@ export default function AdjustmentProposal({ run, current, busy, error, onConfir
           {newTicket.window && <div><dt>{newTicket.window.kind === 'entry' ? '允许入场' : '可使用时段'}</dt><dd>{newTicket.window.start}–{newTicket.window.end}</dd></div>}
           <div><dt>同行人票价</dt><dd>{oldTicket.option} {money(oldTicket.price)} → {newTicket.option} {money(newTicket.price)}</dd></div>
         </dl>
-        <p>实际预约与余票请在购买页核对。</p>
       </section>}
       {connections.length > 0 && <section className="drawer-section" aria-label="接驳变化"><h3>接驳变化</h3>
         <dl className="drawer-facts">{connections.map(({ label, before, after }, index) => <div key={index}>
@@ -113,11 +111,11 @@ export default function AdjustmentProposal({ run, current, busy, error, onConfir
         {impact.additions.length > 0 && <p>拟采用项 {impact.additions.join('、')}</p>}
         {!!against?.bookedIds.length && <p>{against.bookedIds.length} 项已订安排受保护。</p>}
       </section>}
-      {issues.length > 0 && <details className="drawer-section"><summary>核对提示 · {issues.length} 项</summary><ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
+      {issues.length > 0 && <details className="drawer-section"><summary>调整说明 · {issues.length} 项</summary><ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul></details>}
     </>}
     <div className="drawer-actions">
       <button className="primary full" disabled={busy || status?.state === 'conflict'} onClick={onConfirm}><Check size={16}/>{busy ? '正在更新本机记录…' : approved ? '重试保存' : status?.state === 'packing' ? '保留清单并采用' : '采用这份调整'}</button>
-      {!approved && current && (status?.state === 'conflict' || local && error) && <button className="secondary full" disabled={busy} onClick={onRecheck}>从当前行程重新核对</button>}
+      {!approved && current && (status?.state === 'conflict' || local && error) && <button className="secondary full" disabled={busy} onClick={onRecheck}>基于当前行程重新试算</button>}
       {!approved && <button className="text-button" disabled={busy} onClick={onDiscard}>放弃这份调整</button>}
     </div>
   </DetailDrawer>;

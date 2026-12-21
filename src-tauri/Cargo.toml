@@ -1,6 +1,6 @@
 [package]
 name = "shitu"
-version = "0.3.62"
+version = "0.3.70"
 description = "拾途 · 个人 AI 旅行助手"
 edition = "2021"
 

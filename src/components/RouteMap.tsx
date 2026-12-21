@@ -30,13 +30,13 @@ export function HotelLocationComparison({ trip, segmentKey, onLocate, onHotel }:
       <p className="hotel-map-coverage" role="status">{hotels.length} 家酒店 · 已定位 {located} 家{notQueried > 0 ? ` · 尚未查询 ${notQueried} 家` : ''}{hotels.length - located - notQueried > 0 ? ` · 待匹配或重试 ${hotels.length - located - notQueried} 家` : ''}</p>
       {error && <p className="map-inline-error" role="alert">{error}</p>}
       {missing && trip.hotelMapPreparation?.message && <p className="route-map-note">{trip.hotelMapPreparation.message}</p>}
-      {markers.length ? <PlaceMap markers={markers} selected={selected} onSelect={setSelected}/> : <p>{busy ? '正在查找酒店与行程地点…' : '补齐位置后，可在同一张地图上比较酒店、景点与已核对的客运站点。'}</p>}
+      {markers.length ? <PlaceMap markers={markers} selected={selected} onSelect={setSelected}/> : <p>{busy ? '正在查找酒店与行程地点…' : '定位后可在同一张地图上查看酒店、景点与车站位置。'}</p>}
       <p className="map-comparison-legend"><BedDouble size={14}/>点击标记查看酒店、景点或客运站点。</p>
       {onLocate && missing && <button className="secondary small" disabled={busy} onClick={() => void locate({ hotelComparison: true, staySegmentKey: segmentKey, force: true })}>{busy ? <LoaderCircle size={14} className="spin"/> : <RefreshCw size={14}/>}补齐比较地点</button>}
       <div className="hotel-map-places">{names.map(name => {
         const key = placeLookupKey(name), state = states.get(name)!;
         return <div key={name} className={selected === key ? 'focused' : ''}>
-          <div className="hotel-map-place-row"><button onClick={() => setSelected(key)}><MapPin size={14}/><span>{name}</span><small>{stations.has(name) && !stations.get(name) ? busy ? '查询中' : '站点位置待核' : busy && !state.place ? '查询中' : state.label}</small></button>{hotels.includes(name) && onHotel && <button className="text-button" onClick={() => onHotel(name)}>查看酒店<ChevronRight size={13}/></button>}</div>
+          <div className="hotel-map-place-row"><button onClick={() => setSelected(key)}><MapPin size={14}/><span>{name}</span><small>{stations.has(name) && !stations.get(name) ? busy ? '查询中' : '位置待查' : busy && !state.place ? '查询中' : state.label}</small></button>{hotels.includes(name) && onHotel && <button className="text-button" onClick={() => onHotel(name)}>查看酒店<ChevronRight size={13}/></button>}</div>
           <details className="map-stop-evidence"><summary>位置与查询说明</summary><PlaceCandidates trip={trip} name={name} busy={busy} onSelect={options => void locate(options)}/></details>
         </div>;
       })}</div>

@@ -36,8 +36,8 @@ import { hotelOccupancy } from '../core/travel-party';
 import { openCtripHotel } from '../platform/bridge';
 import DetailDrawer from './DetailDrawer';
 import { formatLocalDate, money } from './format';
-import PhotoGallery, { type RefreshMedia } from './PhotoGallery';
-import { hotelMediaTarget, type MediaTarget } from '../core/media';
+import PhotoGallery, { HotelPhotoCover, type RefreshMedia } from './PhotoGallery';
+import { entityImages, hotelMediaTarget, type MediaTarget } from '../core/media';
 import type { LocatePlaces } from './RouteMap';
 
 export function HotelSummary({ trip, onCompare, onToggle }: { trip: SavedTrip; onCompare: () => void; onToggle?: (id: string) => void }) {
@@ -154,6 +154,13 @@ export default function HotelChoices({
     });
   }, [rawHotels, amapRefPrices, targetNightly, nights, rooms]);
   const chosenItem = hotels.find(item => item.selected);
+  const [comparing, setComparing] = useState(false);
+  const candidate = chosenItem?.candidate;
+  const decision = candidate && [...(trip.plan.hotelDecisions ?? []), trip.plan.hotelDecision].find(d =>
+    d?.selectedKey === candidate.key && (!d?.segmentKey || d.segmentKey === activeKey));
+  const manual = candidate && (candidate.booking.id.startsWith('H-user-') || candidate.option.appliesTo?.includes('用户登记')
+    || decision?.status === 'user_selected' || (trip.localChange?.bookingId === candidate.booking.id && trip.localChange.optionIndex === candidate.optionIndex));
+  const cover = candidate && hotelMediaTarget(candidate, trip);
   const [expanded, setExpanded] = useState(false);
   const [detailHotelId, setDetailHotelId] = useState<string | null>(null);
   const [verifyingHotelId, setVerifyingHotelId] = useState<string | null>(null);
@@ -282,6 +289,8 @@ export default function HotelChoices({
         onError('示例行程仅供预览，新建或保存自己的旅行后即可选定酒店。');
       }
       setFormOpen(false);
+      setComparing(false);
+      setDetailHotelId(null);
     } catch (error) {
       onError(error instanceof Error ? error.message : '酒店保存失败，请重试');
     } finally {
@@ -340,7 +349,7 @@ export default function HotelChoices({
                 key={key}
                 type="button"
                 className={key === activeKey ? 'active' : ''}
-                onClick={() => { setStayKey(key); setExpanded(false); setFormOpen(false); }}
+                onClick={() => { setStayKey(key); setComparing(false); setExpanded(false); setFormOpen(false); }}
               >
                 {seg.city} · {seg.checkIn.slice(5).replace('-', '/')} – {seg.checkOut.slice(5).replace('-', '/')}
               </button>
@@ -366,22 +375,26 @@ export default function HotelChoices({
 
         {chosenItem ? (
           <div className="med-stay-chosen-body">
+            {cover && entityImages(trip, cover).some(image => image.kind === 'photo') &&
+              <HotelPhotoCover trip={trip} target={cover} onOpen={() => setDetailHotelId(chosenItem.id)}/>}
             <div className="med-stay-chosen-info">
               <div className="med-stay-badge-row">
                 <span className={`med-stay-status ${chosenItem.booked ? 'is-booked' : ''}`}>
-                  {chosenItem.booked ? '已预订' : '当前已选'}
+                  {chosenItem.booked ? '已预订' : manual ? '已选酒店' : decision?.status === 'insufficient' || decision?.status === 'stale' ? '候选入住' : '推荐入住'}
                 </span>
                 {chosenItem.areaMatched && <span className="med-hotel-tag is-area">位于推荐片区</span>}
               </div>
               <h3>{chosenItem.name}</h3>
               <p className="med-stay-room-line">
                 {chosenItem.roomName}
+                {chosenItem.priceSourceLabel && ' · ' + chosenItem.priceSourceLabel}
                 {chosenItem.nightlyPrice != null
                   ? ` · ${money(chosenItem.nightlyPrice)} / 间 / 晚（共 ${money(chosenItem.totalPrice ?? chosenItem.nightlyPrice * nights * rooms)}）`
-                  : ' · 具体房价请以携程当日为准，可点右上角补充价格'}
+                  : ' · 价格待补'}
               </p>
             </div>
             <div className="med-stay-chosen-actions">
+              <button type="button" className="text-button" onClick={() => setDetailHotelId(chosenItem.id)}>查看房型与详情</button>
               {chosenItem.candidate && onToggleBooking && (
                 <button
                   type="button"
@@ -467,12 +480,20 @@ export default function HotelChoices({
         )}
       </div>
 
-      {/* Concrete Priced Hotel Candidates */}
+      {!chosenItem && !comparing && pricedHotels[0] && (
+        <div className="journey-row">
+          <div><h3>{pricedHotels[0].name}</h3><p>首个有报价的候选 · {money(pricedHotels[0].nightlyPrice)} / 晚</p></div>
+          <button className="text-button" onClick={() => setDetailHotelId(pricedHotels[0].id)}>查看详情</button>
+        </div>
+      )}
+      <button className="secondary journey-compare" aria-expanded={comparing}
+        onClick={() => setComparing(value => !value)}>{comparing ? '收起酒店比较' : chosenItem ? '更换酒店' : '查找与比较酒店'}</button>
+      {comparing && <>
       <div className="med-hotel-section-head">
         <h3>
           {pricedHotels.length > 0
-            ? `已核价精选酒店（${pricedHotels.length} 家）`
-            : unpricedLeads.length ? '住宿候选 · 价格待核' : '寻找合适的住宿'}
+            ? `有报价的酒店（${pricedHotels.length} 家）`
+            : unpricedLeads.length ? '周边住宿候选' : '寻找合适的住宿'}
         </h3>
         {trip.kind !== 'demo' && (onSearchHotels || onModify) && (
           <button
@@ -493,10 +514,10 @@ export default function HotelChoices({
           >
             {searchingHotels ? <LoaderCircle size={13} className="spin" aria-hidden /> : <RefreshCw size={13} aria-hidden />}
             {searchingHotels
-              ? '正在召回并核价…'
+              ? '正在查价…'
               : pricedHotels.length < 5
-                ? '核对入住日期与房价'
-                : '重新搜并核价'}
+                ? '补充更多酒店'
+                : '重新查价'}
           </button>
         )}
       </div>
@@ -611,14 +632,14 @@ export default function HotelChoices({
           </div>
           {pricedHotels.length > 6 && (
             <button type="button" className="secondary small med-hotel-more" onClick={() => setExpanded(v => !v)}>
-              {expanded ? '收起部分候选' : `展开其余 ${pricedHotels.length - 6} 家已核价酒店`}
+              {expanded ? '收起部分候选' : `展开其余 ${pricedHotels.length - 6} 家有报价的酒店`}
             </button>
           )}
         </>
       ) : unpricedLeads.length ? null : (
         <div className="med-hotel-empty">
           <BedDouble size={26} aria-hidden />
-          <p>还没有找到合适的酒店。可按片区和预算查找，核对入住日期与房价。</p>
+          <p>暂未找到酒店，可按片区与预算一键查找。</p>
           {trip.kind !== 'demo' && onSearchHotels && (
             <button
               type="button"
@@ -636,7 +657,7 @@ export default function HotelChoices({
       {unpricedLeads.length > 0 && (
         <details className="med-hotel-unpriced-fold" open={pricedHotels.length === 0}>
           <summary>
-            {unpricedLeads.length} 家候选 · 参考价不计作已核实房价
+            {unpricedLeads.length} 家更多备选酒店
           </summary>
           <ul className="med-hotel-lead-list">
             {unpricedLeads.map(item => (
@@ -656,7 +677,7 @@ export default function HotelChoices({
                       setDetailHotelId(item.ctripId || item.id);
                     }}
                   >
-                    核实详情与实价 <ChevronRight size={13} aria-hidden />
+                    查看详情与房价 <ChevronRight size={13} aria-hidden />
                   </button>
                 </div>
               </li>
@@ -665,6 +686,7 @@ export default function HotelChoices({
         </details>
       )}
 
+      </>}
       {activeDetailItem && activeDossier && (() => {
         const mediaTarget: MediaTarget = activeDetailItem.candidate
           ? hotelMediaTarget(activeDetailItem.candidate, trip)
@@ -801,7 +823,7 @@ export default function HotelChoices({
               </h4>
               <dl className="drawer-facts">
                 {activeDossier.address && <div><dt>酒店地址</dt><dd>{activeDossier.address}</dd></div>}
-                <div><dt>退改政策</dt><dd>{activeDossier.cancellation || '以携程具体房型页为准'}</dd></div>
+                <div><dt>退改政策</dt><dd>{activeDossier.cancellation || '详见携程房型页'}</dd></div>
                 {activeDossier.checkInOut && <div><dt>入离时间</dt><dd>{activeDossier.checkInOut}</dd></div>}
               </dl>
               {activeDossier.facilities.length > 0 && (

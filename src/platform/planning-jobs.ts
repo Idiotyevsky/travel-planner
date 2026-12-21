@@ -28,6 +28,7 @@ export const claimPlanningJob = () => bridge<ClaimedJob | null>('claim_planning_
 export const renewPlanningJob = (lease: PlanningLease) => bridge<void>('renew_planning_job', { lease });
 export const finishPlanningJob = (lease: PlanningLease, status: 'done' | 'failed', error?: string) => bridge<void>('finish_planning_job', { lease, status, error });
 export const stopPlanningJob = (id: string) => bridge<void>('stop_planning_job', { id });
+export const deletePlanningJob = (id: string) => bridge<void>('delete_planning_job', { id });
 export const listPlanningJobs = () => bridge<PlanningJob[]>('list_planning_jobs');
 export const readPlanningEvents = (afterSeq?: number) => bridge<EventPage>('list_planning_events', { afterSeq, limit: 100 });
 export const publishPlanningProgress = (lease: PlanningLease, progress: Progress) => bridge<void>('publish_planning_progress', { lease, progress });
